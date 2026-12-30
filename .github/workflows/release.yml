@@ -1,0 +1,129 @@
+name: Release FnTools
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      TZ: Asia/Shanghai
+      PYTHONDONTWRITEBYTECODE: '1'
+      GH_TOKEN: ${{ github.token }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify version and run checks
+        working-directory: fntools
+        run: |
+          python3 tools/sync_wizard_changelog.py --check
+          VER="$(grep -E '^version' manifest | head -1 | sed 's/.*=[[:space:]]*//')"
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            TAG_VER="${GITHUB_REF_NAME#v}"
+            if [[ "${TAG_VER}" != "${VER}" ]]; then
+              echo "::error::Tag ${GITHUB_REF_NAME} does not match manifest version ${VER}"
+              exit 1
+            fi
+          fi
+          echo "VERSION=${VER}" >> "${GITHUB_ENV}"
+          echo "TAG=v${VER}" >> "${GITHUB_ENV}"
+          python3 tools/test_local.py
+          bash tests/test_lifecycle.sh
+          node tests/docker_web_patch_check.cjs
+
+      - name: Build and verify fntools.fpk and sha256
+        run: |
+          python3 - <<'PY'
+          import hashlib, io, os, re, shutil, sys, tarfile
+          from pathlib import Path
+
+          ver = os.environ["VERSION"]
+          root = Path("fntools")
+          out_dir = Path("dist")
+          out_dir.mkdir(parents=True, exist_ok=True)
+          forbidden = re.compile(r'(^|/)(__pycache__|tests|tools|\.pytest_cache|\.git|\.claude)(/|$)|(^|/)admin_token$|(^|/)(config|state)\.json$|\.pyc$|\.DS_Store$')
+          skip = {"__pycache__", ".DS_Store", ".pytest_cache", ".git", ".claude"}
+
+          def norm(ti: tarfile.TarInfo) -> tarfile.TarInfo:
+              ti.uid = ti.gid = 0
+              ti.uname = ti.gname = "root"
+              return ti
+
+          def add_tree(tf: tarfile.TarFile, src: Path, arc: str) -> None:
+              if src.is_dir():
+                  tf.addfile(norm(tf.gettarinfo(str(src), arcname=arc)))
+                  for child in sorted(src.iterdir(), key=lambda p: p.name):
+                      if child.name in skip or child.suffix == ".pyc":
+                          continue
+                      add_tree(tf, child, f"{arc}/{child.name}")
+              else:
+                  assert not forbidden.search(arc), f"forbidden file: {arc}"
+                  with src.open("rb") as f:
+                      tf.addfile(norm(tf.gettarinfo(str(src), arcname=arc)), f)
+
+          app_buf = io.BytesIO()
+          with tarfile.open(fileobj=app_buf, mode="w:gz", format=tarfile.GNU_FORMAT) as tf:
+              for name in ("server", "ui"):
+                  add_tree(tf, root / "app" / name, name)
+              add_tree(tf, root / "config", "config")
+          app_bytes = app_buf.getvalue()
+          app_md5 = hashlib.md5(app_bytes).hexdigest()
+
+          manifest_txt = (root / "manifest").read_text(encoding="utf-8")
+          if not manifest_txt.endswith("\n"):
+              manifest_txt += "\n"
+          manifest_bytes = (manifest_txt + f"checksum              = {app_md5}\n").encode("utf-8")
+
+          fpk_path = out_dir / "fntools.fpk"
+          sha_path = out_dir / "fntools.fpk.sha256"
+          with tarfile.open(str(fpk_path), mode="w:gz", format=tarfile.GNU_FORMAT) as tf:
+              ti = norm(tarfile.TarInfo("app.tgz"))
+              ti.size, ti.mode = len(app_bytes), 0o644
+              tf.addfile(ti, io.BytesIO(app_bytes))
+              for name in ("cmd", "config", "ICON.PNG", "ICON_256.PNG"):
+                  add_tree(tf, root / name, name)
+              ti_m = norm(tarfile.TarInfo("manifest"))
+              ti_m.size, ti_m.mode = len(manifest_bytes), 0o644
+              tf.addfile(ti_m, io.BytesIO(manifest_bytes))
+              add_tree(tf, root / "wizard", "wizard")
+
+          fpk_bytes = fpk_path.read_bytes()
+          sha_hex = hashlib.sha256(fpk_bytes).hexdigest()
+          sha_path.write_text(f"{sha_hex}  fntools.fpk\n", encoding="utf-8")
+
+          sys.path.insert(0, str(root / "app" / "server"))
+          import server_updater as upd
+          stage = upd.verify_and_stage_fpk(fpk_bytes, sha_hex, ver)
+          shutil.rmtree(stage, ignore_errors=True)
+          print(f"Built fntools.fpk ({len(fpk_bytes)} bytes), sha256={sha_hex}, app_md5={app_md5}")
+          PY
+
+      - name: Extract release notes
+        run: |
+          python3 - <<'PY'
+          import os, re
+          ver = os.environ["VERSION"]
+          text = open("CHANGELOG.md", encoding="utf-8").read()
+          m = re.search(rf"^## \[{re.escape(ver)}\][^\n]*\n(.*?)(?=^## \[|\Z)", text, re.M | re.S)
+          notes = m.group(1).strip() if m else f"FnTools v{ver}"
+          open("dist/release-notes.md", "w", encoding="utf-8").write(notes + "\n")
+          PY
+
+      - name: Publish GitHub Release
+        run: |
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" dist/fntools.fpk dist/fntools.fpk.sha256 --clobber
+            gh release edit "${TAG}" --title "FnTools ${TAG}" --notes-file dist/release-notes.md
+          else
+            gh release create "${TAG}" dist/fntools.fpk dist/fntools.fpk.sha256 \
+              --title "FnTools ${TAG}" \
+              --notes-file dist/release-notes.md
+          fi
