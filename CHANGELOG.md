@@ -2,6 +2,9 @@
 
 本项目为基于 [CiaoBye/fntools](https://github.com/CiaoBye/fntools) 二次开发的自维护版本，版本号自 `10.0.1` 起独立递增。此前历史版本变更见上游仓库 [CHANGELOG.md](https://github.com/CiaoBye/fntools/blob/main/CHANGELOG.md)。
 
+## [10.0.5] — 2026-12-30
+- **「歌手列表净化」支持合体专辑艺术家安全归并**：当专辑艺术家形如 `周杰伦, Hosea, 柯有伦 & 杨瑞代`（含 `,` / `，` / `、` / `&` / `＆` / `×` / `feat.` / `ft.` / `with` 分隔）且首位主歌手已作为独立专辑艺术家存在于曲库时，自动将对应专辑与曲目归并到主歌手名下并清理多余合体歌手条目（不改原音频文件）；保护 `Earth, Wind & Fire`、`Simon & Garfunkel`、`Tyler, The Creator` 等乐队/艺名，支持多级链式防环解析，并在 `_fntools_align_journal` 中记录 `album_artist_fold` 实现完整逐行可逆还原。
+
 ## [10.0.4] — 2026-12-30
 - **新增专辑本地封面自动导入，并修复歌手封面误读 `cover.jpg` / `folder.jpg`**：不区分大小写识别专辑目录内的 `Cover.*` / `cover.*` / `folder.*`（支持 `.jpg` / `.jpeg` / `.png` / `.webp`，`cover` 优先于 `folder`），按内容哈希覆盖内嵌封面（忽略更旧的文件修改时间，不删除被单曲共用的旧封面文件，自动探测多存储卷，跨目录内容冲突时安全跳过）；歌手封面 `COVER_FILENAMES` 移除 `cover.jpg` 与 `folder.jpg`，仅读取 `artist.*`；管理面板「歌手封面」卡片新增「导入专辑封面」「重导专辑封面」按钮，且开启「自动刷新元数据」后自动增量同步。
 
