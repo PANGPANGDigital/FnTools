@@ -277,13 +277,14 @@ class ServerHttpAuthTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             upd.parse_release_payload({"tag_name": "v0.10.9", "prerelease": True})
         rel = upd.parse_release_payload({
-            "tag_name": "v9.9.9", "body": "notes", "html_url": "https://github.com/CiaoBye/fntools/releases/tag/v9.9.9",
-            "assets": [{"name": "fntools.fpk", "browser_download_url": "https://github.com/CiaoBye/fntools/releases/download/v9.9.9/fntools.fpk", "digest": "sha256:" + "b" * 64}],
+            "tag_name": "v99.9.9", "body": "notes", "html_url": "https://github.com/PANGPANGDigital/FnTools/releases/tag/v99.9.9",
+            "assets": [{"name": "fntools.fpk", "browser_download_url": "https://github.com/PANGPANGDigital/FnTools/releases/download/v99.9.9/fntools.fpk", "digest": "sha256:" + "b" * 64}],
         })
-        self.assertEqual(rel["latest_version"], "9.9.9")
+        self.assertEqual(rel["latest_version"], "99.9.9")
         self.assertEqual(rel["asset_digest"], "b" * 64)
+        self.assertEqual(upd.GITHUB_REPO, "PANGPANGDigital/FnTools")
 
-        def _make_fpk(appname="fntools", ver="9.9.9", bad_member=None):
+        def _make_fpk(appname="fntools", ver="99.9.9", bad_member=None):
             inner = io.BytesIO()
             with tarfile.open(fileobj=inner, mode="w:gz") as tf:
                 info = tarfile.TarInfo("server/ok.txt"); data = b"ok"; info.size = len(data)
@@ -298,16 +299,16 @@ class ServerHttpAuthTests(unittest.TestCase):
             return outer.getvalue()
 
         good = _make_fpk()
-        stage = upd.verify_and_stage_fpk(good, _fs.sha256_bytes(good), "9.9.9")
+        stage = upd.verify_and_stage_fpk(good, _fs.sha256_bytes(good), "99.9.9")
         try:
             self.assertTrue((stage / "app" / "server" / "ok.txt").is_file())
             self.assertFalse((stage / "app.tgz").exists())
         finally:
             shutil.rmtree(stage, ignore_errors=True)
         for bad_bytes, sha, ver in (
-            (good, "0" * 64, "9.9.9"), (good, "", "9.9.9"),
-            (_make_fpk(appname="evil"), None, "9.9.9"), (_make_fpk(ver="0.1.0"), None, "9.9.9"),
-            (_make_fpk(bad_member="../escape.txt"), None, "9.9.9"),
+            (good, "0" * 64, "99.9.9"), (good, "", "99.9.9"),
+            (_make_fpk(appname="evil"), None, "99.9.9"), (_make_fpk(ver="0.1.0"), None, "99.9.9"),
+            (_make_fpk(bad_member="../escape.txt"), None, "99.9.9"),
         ):
             with self.assertRaises(ValueError):
                 upd.verify_and_stage_fpk(bad_bytes, _fs.sha256_bytes(bad_bytes) if sha is None else sha, ver)
@@ -315,11 +316,27 @@ class ServerHttpAuthTests(unittest.TestCase):
             self.assertNotIn(p, srv.Handler.PUBLIC_API_PATHS)
         self.assertIn("auto_install_updates", store.CONFIG_WHITELIST)
         with H.isolated_env():
-            upd._save_state({"latest_version": "9.9.9", "asset_url": "https://github.com/CiaoBye/fntools/releases/download/v9.9.9/fntools.fpk"})
+            # 旧上游仓库缓存应被屏蔽且禁止用于升级
+            upd._save_state({"repo": "CiaoBye/fntools", "latest_version": "99.9.9", "checked_ts": 9e9,
+                             "asset_url": "https://github.com/CiaoBye/fntools/releases/download/v99.9.9/fntools.fpk"})
+            self.assertEqual(upd.get_status()["latest_version"], "")
+            with mock.patch.object(upd, "can_self_update", return_value=(True, "")):
+                self.assertFalse(upd.apply_update(trigger="manual")["ok"])
+            # 404 检查失败：友好提示、清除旧仓库残留且不推进 checked_ts
+            with mock.patch.object(upd, "_fetch_bytes", side_effect=RuntimeError("下载失败：HTTP 404")):
+                r404 = upd.check_for_updates(silent=True)
+                self.assertFalse(r404["ok"])
+                self.assertIn("尚未发布正式 Release", r404["error"])
+                self.assertEqual(upd._load_state().get("checked_ts"), 0.0)
+                self.assertEqual(r404["latest_version"], "")
+            # 同仓库版本领先判定与正常触发升级
+            upd._save_state({"repo": upd.GITHUB_REPO, "latest_version": "0.1.0", "checked_ts": 123.0})
+            self.assertTrue(upd.get_status()["is_ahead"])
+            upd._save_state({"repo": upd.GITHUB_REPO, "latest_version": "99.9.9", "asset_url": "https://github.com/PANGPANGDigital/FnTools/releases/download/v99.9.9/fntools.fpk"})
             with mock.patch.object(upd, "can_self_update", return_value=(True, "")), \
                  mock.patch.object(upd, "_run_apply_worker", side_effect=lambda *_: setattr(upd, "_APPLYING", False)):
                 res = upd.apply_update(trigger="manual")
-                self.assertTrue(res["ok"] and res["target_version"] == "9.9.9")
+                self.assertTrue(res["ok"] and res["target_version"] == "99.9.9")
 
 
 if __name__ == "__main__":

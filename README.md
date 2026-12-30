@@ -23,7 +23,7 @@
 
 ## 安装与使用
 
-1. 前往 [GitHub Releases](https://github.com/CiaoBye/fntools/releases/latest) 下载 `fntools.fpk`
+1. 前往 [GitHub Releases](https://github.com/PANGPANGDigital/FnTools/releases/latest) 下载 `fntools.fpk`
 2. 飞牛 **应用中心 → 左下角「手动安装」** 选择该文件（声明 `install_type = root`）
 3. 访问 `http://<NAS_IP>:18080`（或在终端查看 `<数据目录>/admin_token` 登录）
 
