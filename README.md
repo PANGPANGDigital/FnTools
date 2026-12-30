@@ -1,5 +1,7 @@
 # 飞牛工具箱（FnTools）
 
+> **二开声明**：本项目是基于 [CiaoBye/fntools](https://github.com/CiaoBye/fntools) 进行二次开发的独立维护版本，由 **PANGPANG** 维护。版本号自 `v10.0.1` 起独立递增，应用内更新检查与安装包均指向 [PANGPANGDigital/FnTools](https://github.com/PANGPANGDigital/FnTools/releases)。原项目历史变更见上游 [CHANGELOG.md](https://github.com/CiaoBye/fntools/blob/main/CHANGELOG.md)。
+
 为飞牛 fnOS 打造的可扩展、**可回滚**的系统补丁框架。每个痛点 = 一个独立补丁，按需启用，随时一键还原。
 
 > 设计目标：让「改系统」变得**安全、可验证、可撤销**。架构约束由 [test_architecture_guards.py](fntools/tests/test_architecture_guards.py) 自动守卫，外部系统实测边界见 [AGENTS.md](AGENTS.md)。
