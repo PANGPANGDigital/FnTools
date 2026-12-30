@@ -196,14 +196,7 @@ class Store:
 
 
 CONFIG = Store(env.CONFIG_FILE, defaults={
-    "emby_url": "http://192.168.1.100:8096", "emby_token": "",
-    "media_base": "http://127.0.0.1:5666", "webhook_token": "",
-    "sync_enabled": True, "poll_interval": 60,
-    "image_types": ["Primary", "Backdrop", "Logo"], "sync_mode": "upload",
-    "max_width": 2000, "first_run_mode": "baseline",
     "save_local_artist_jpg": True, "inject_web_button": True, "music_auto_fill_year": True,
-    "icon_cache_dir": "", "library_cover_interval": 600, "icon_local_dir": "",
-    "docker_auto_detect_icons": True, "icon_index_auto_update": True,
     "auto_check_updates": True, "auto_install_updates": False, "update_proxy_url": "",
     "require_admin_token": True, "allowed_hosts": "", "log_level": "info",
 })
@@ -257,42 +250,17 @@ def _normalized_service_base(value: Any) -> str:
     return parts._replace(netloc=parts.netloc.lower(), path=parts.path.rstrip("/")).geturl() if (parts.netloc and "@" not in parts.netloc) else base
 
 
-def effective_media_base(cfg: dict) -> str:
-    return _normalized_service_base(str(cfg.get("media_base") or "").strip() or "http://127.0.0.1:5666")
-
-
-def commit_discovered_media_token(probed_base: str, detected: str, *, expected_old_token: str = "") -> bool:
-    token, target_base, expected = str(detected or "").strip(), _normalized_service_base(probed_base), str(expected_old_token or "").strip()
-    if not token or not target_base:
-        return False
-    committed = False
-
-    def _updater(merged: dict, raw_data: dict) -> bool:
-        nonlocal committed
-        if effective_media_base(merged) != target_base or str(merged.get("media_token") or "").strip() != expected:
-            return False
-        raw_data["media_token"] = token
-        committed = True
-        return True
-
-    CONFIG.mutate(_updater)
-    return committed
-
-
 class ConfigValueError(ValueError):
     pass
 
 
 CONFIG_WHITELIST: frozenset[str] = frozenset({
-    "emby_url", "emby_token", "media_base", "media_token", "image_types", "sync_mode", "max_width", "poll_interval",
-    "webhook_token", "sync_enabled", "first_run_mode", "tmdb_token", "tmdb_proxy_url", "poster_proxy_url", "assets_dir",
-    "filter_crew", "fanart_token", "fanart_proxy_url", "save_local_artist_jpg", "inject_web_button", "music_auto_fill_year",
-    "icon_cache_dir", "icon_local_dir", "library_cover_interval", "music_auto_refresh_interval",
-    "docker_auto_detect_icons", "icon_index_auto_update",
+    "save_local_artist_jpg", "inject_web_button", "music_auto_fill_year",
+    "music_auto_refresh_interval",
     "auto_check_updates", "auto_install_updates", "update_proxy_url",
 })
-SECRET_KEYS: frozenset[str] = frozenset({"emby_token", "media_token", "tmdb_token", "fanart_token", "webhook_token"})
-ADDRESS_CREDENTIALS: dict[str, str] = {"emby_url": "emby_token", "media_base": "media_token"}
+SECRET_KEYS: frozenset[str] = frozenset()
+ADDRESS_CREDENTIALS: dict[str, str] = {}
 
 
 def mask_secret(value: str) -> str:
@@ -334,14 +302,13 @@ def update_config(values: dict[str, Any]) -> list[str]:
     return cleared
 
 
-_IMAGE_TYPES = ("Primary", "Backdrop", "Logo", "Thumb", "Banner", "Art", "Disc", "Box")
-_URL_KEYS = {"emby_url", "media_base", "tmdb_proxy_url", "fanart_proxy_url", "poster_proxy_url", "update_proxy_url"}
-_PROXY_KEYS = {"tmdb_proxy_url", "fanart_proxy_url", "update_proxy_url"}
-_PATH_KEYS = {"assets_dir", "icon_cache_dir", "icon_local_dir"}
-_BOOL_KEYS = {k for k, v in CONFIG.defaults.items() if isinstance(v, bool)} | {"filter_crew"}
-_INT_RANGES = {"poll_interval": (0, 86400), "max_width": (0, 10000), "library_cover_interval": (0, 7 * 86400), "music_auto_refresh_interval": (30, 86400)}
-_ENUMS = {"sync_mode": ("upload",), "first_run_mode": ("baseline", "sync"), "log_level": ("debug", "info", "warn", "error")}
-_LIST_ITEMS = {"image_types": _IMAGE_TYPES}
+_URL_KEYS = {"update_proxy_url"}
+_PROXY_KEYS = {"update_proxy_url"}
+_PATH_KEYS: set[str] = set()
+_BOOL_KEYS = {k for k, v in CONFIG.defaults.items() if isinstance(v, bool)}
+_INT_RANGES = {"music_auto_refresh_interval": (30, 86400)}
+_ENUMS = {"log_level": ("debug", "info", "warn", "error")}
+_LIST_ITEMS: dict[str, tuple[str, ...]] = {}
 _TEXT_MAX, _TRUE, _FALSE = 4096, {"true", "1", "yes", "on"}, {"false", "0", "no", "off"}
 
 

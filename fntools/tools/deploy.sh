@@ -68,20 +68,12 @@ run_test() {
 }
 run_test "内核、备份与事务" "python3 tests/test_core_backup_store.py"
 run_test "HTTP 服务、鉴权与前端" "python3 tests/test_server_http_auth.py"
-run_test "图标工作台与安全下载" "python3 tests/test_icons_suite.py"
-run_test "媒体同步与影视补丁" "python3 tests/test_media_sync_suite.py"
-run_test "海报多源客户端" "python3 tests/test_poster_sources_suite.py"
 run_test "飞牛音乐套件" "python3 tests/test_music_suite.py"
 run_test "向导与生命周期契约" "python3 tests/test_lifecycle_wizard_suite.py"
 run_test "生命周期 Shell" "bash tests/test_lifecycle.sh"
 run_test "形式化不变量验证" "python3 tests/test_invariants_formal.py"
 run_test "历史缺陷属性测试" "python3 tests/test_bug_properties.py"
 run_test "架构防回归守卫" "python3 tests/test_architecture_guards.py"
-if ssh "$HOST" "command -v node >/dev/null 2>&1"; then
-    ssh "$HOST" "cd '${REMOTE_DIR}' && node tests/docker_web_patch_check.cjs" >/dev/null && ok "Node 校验 docker_web_patch_check.cjs" || { bad "Node 校验失败"; exit 1; }
-else
-    warn "NAS 未安装 node，跳过 .cjs 前端脚本校验"
-fi
 
 step "打包 .fpk"
 if ssh "$HOST" 'out="$(fnpack cert status 2>&1)" && ! printf "%s" "$out" | grep -Eqi "not configured|missing"'; then

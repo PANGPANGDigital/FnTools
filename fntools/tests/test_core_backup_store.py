@@ -14,7 +14,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _helpers as H  # noqa: E402
 
-from core import backup, bind_mount, env, exec as cexec, fs, icon_recovery, js_bundle, locking, log, patch, store  # noqa: E402
+from core import backup, bind_mount, env, exec as cexec, fs, js_bundle, locking, log, patch, store  # noqa: E402
 
 
 class CoreBackupStoreTests(unittest.TestCase):
@@ -131,61 +131,32 @@ class CoreBackupStoreTests(unittest.TestCase):
 
     def test_store_atomic_corrupt_bak_fallback_and_config_coercion(self):
         with H.isolated_env() as root:
-            store.CONFIG.set("poll_interval", 120)
-            store.CONFIG.set("emby_url", "http://192.168.1.2:8096")
-            store.CONFIG.set("emby_token", "secret1234567890")
-            # 修改地址未传新凭据时自动清空旧凭据
-            cleared = store.update_config({"emby_url": "http://192.168.1.9:8096"})
-            self.assertEqual(cleared, ["emby_token"])
-            self.assertEqual(store.CONFIG.get("emby_token"), "")
+            store.CONFIG.set("music_auto_refresh_interval", 120)
+            with mock.patch.dict(store.ADDRESS_CREDENTIALS, {"svc_url": "svc_token"}, clear=True):
+                store.CONFIG.set("svc_url", "http://192.168.1.2:8096")
+                store.CONFIG.set("svc_token", "secret1234567890")
+                # 修改地址未传新凭据时自动清空旧凭据
+                cleared = store.update_config({"svc_url": "http://192.168.1.9:8096"})
+                self.assertEqual(cleared, ["svc_token"])
+                self.assertEqual(store.CONFIG.get("svc_token"), "")
 
             # 损坏 config.json 时回退 .bak 且拒绝覆盖写入
             env.CONFIG_FILE.write_text("{corrupt", encoding="utf-8")
             store.CONFIG._cache_key = None
             view = store.CONFIG.all()
             self.assertTrue(store.CONFIG.read_error)
-            self.assertEqual(view["poll_interval"], 120)
+            self.assertEqual(view["music_auto_refresh_interval"], 120)
             with self.assertRaises(store.StoreReadError):
-                store.CONFIG.set("poll_interval", 99)
+                store.CONFIG.set("music_auto_refresh_interval", 99)
 
             # 校验类型与边界
-            self.assertIs(store.coerce_config_value("sync_enabled", "false"), False)
-            self.assertEqual(store.coerce_config_value("poll_interval", "300"), 300)
-            self.assertEqual(store.coerce_config_value("image_types", "Primary,Logo,Primary"), ["Primary", "Logo"])
+            self.assertIs(store.coerce_config_value("auto_check_updates", "false"), False)
+            self.assertEqual(store.coerce_config_value("music_auto_refresh_interval", "300"), 300)
             with self.assertRaises(store.ConfigValueError):
-                store.coerce_config_value("poll_interval", -1)
+                store.coerce_config_value("music_auto_refresh_interval", 5)
             with self.assertRaises(store.ConfigValueError):
-                store.coerce_config_value("emby_url", "ftp://bad")
-            with self.assertRaises(store.ConfigValueError):
-                store.coerce_config_value("assets_dir", "../etc")
-            with self.assertRaises(store.ConfigValueError):
-                store.coerce_config_value("tmdb_proxy_url", "http://127.0.0.1:7890/path?x=1")
+                store.coerce_config_value("update_proxy_url", "http://127.0.0.1:7890/path?x=1")
             self.assertEqual(store.coerce_config_value("update_proxy_url", "http://u:p@127.0.0.1:7890"), "http://u:p@127.0.0.1:7890")
-            with self.assertRaises(store.ConfigValueError):
-                store.coerce_config_value("emby_url", "http://u:p@127.0.0.1:8096")
-
-    def test_icon_recovery_chain_and_upgrade_reset(self):
-        with H.isolated_env() as root:
-            icon = root / "app.png"
-            icon.write_bytes(H.make_png(4, 4, (1, 2, 3, 255)))
-            m1 = backup.BackupManager("docker-icon-manager", "icon1")
-            backup.write_file_tracked(m1, icon, H.make_png(4, 4, (10, 20, 30, 255)))
-            r1 = m1.commit()
-            prev = {"backup_id": r1.backup_id}
-
-            m2 = backup.BackupManager("docker-icon-manager", "icon2")
-            backup.write_file_tracked(m2, icon, H.make_png(4, 4, (40, 50, 60, 255)))
-            m2.commit()
-            kept = icon_recovery.finish_write("docker-icon-manager", icon, prev, m2)
-            self.assertEqual(kept.backup_id, r1.backup_id)
-
-            # 外部升级替换后，新写入以新官方图为恢复点
-            icon.write_bytes(H.make_png(4, 4, (99, 99, 99, 255)))
-            m3 = backup.BackupManager("docker-icon-manager", "icon3")
-            backup.write_file_tracked(m3, icon, H.make_png(4, 4, (77, 77, 77, 255)))
-            m3.commit()
-            kept3 = icon_recovery.finish_write("docker-icon-manager", icon, {"backup_id": kept.backup_id}, m3)
-            self.assertEqual(kept3.backup_id, m3.record.backup_id)
 
     def test_bind_mount_ownership_strict_and_remount_compensation(self):
         with H.isolated_env() as root:

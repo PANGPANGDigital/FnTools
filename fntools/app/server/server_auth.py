@@ -181,51 +181,26 @@ def is_private_base(base: str) -> bool:
     return not addr.is_unspecified and (addr.is_private or addr.is_loopback or addr.is_link_local)
 
 
-def film_browser_port() -> int:
-    for mf in (Path("/var/apps/trim.media/manifest"), Path("/usr/local/apps/@appcenter/trim.media/manifest")):
-        try:
-            for line in mf.read_text(encoding="utf-8").splitlines():
-                k, sep, v = line.partition("=")
-                if sep and k.strip() == "service_port" and 1 <= (port := int(v.strip().strip("\"'`"))) <= 65535:
-                    return port
-        except (OSError, ValueError):
-            continue
-    return 8005
-
-
 def _clean_origin(parsed: urllib.parse.SplitResult, req: urllib.parse.SplitResult) -> bool:
     return bool(parsed.hostname and not parsed.username and not parsed.password and not parsed.path and not parsed.query and not parsed.fragment and not req.username and not req.password)
 
 
-def poster_origin(headers: Any, *, music: bool = False, film_port_fn: Callable[[], int] = film_browser_port) -> str | None:
+def poster_origin(headers: Any, *, music: bool = True) -> str | None:
+    if not music:
+        return None
     origin = headers.get("Origin", "")
     try:
         p, req = urllib.parse.urlsplit(origin), urllib.parse.urlsplit("//" + headers.get("Host", ""))
-        if music:
-            ports = {"http": env.MUSIC_WEB_HTTP_PORT, "https": env.MUSIC_WEB_HTTPS_PORT}
-            ok_gw, hosts = (p.scheme in ports and p.port == ports[p.scheme]), {req.hostname}
-        else:
-            media = urllib.parse.urlsplit(_store.CONFIG.get("media_base") or "http://127.0.0.1:5666")
-            allowed_ports = {media.port or (443 if media.scheme == "https" else 80), film_port_fn()}
-            ok_gw, hosts = (p.scheme == media.scheme and (p.port or (443 if p.scheme == "https" else 80)) in allowed_ports), {media.hostname, req.hostname}
-        if ok_gw and _clean_origin(p, req) and p.hostname in hosts:
+        ports = {"http": env.MUSIC_WEB_HTTP_PORT, "https": env.MUSIC_WEB_HTTPS_PORT}
+        if p.scheme in ports and p.port == ports[p.scheme] and _clean_origin(p, req) and p.hostname == req.hostname:
             return origin
     except ValueError:
         pass
     return None
 
 
-def cors_origin(headers: Any, path: str, *, compose_map_path: str, is_cors_allowed_fn: Callable[[str], bool],
+def cors_origin(headers: Any, path: str, *, is_cors_allowed_fn: Callable[[str], bool],
                 poster_origin_fn: Callable[..., str | None]) -> str | None:
-    if path == compose_map_path:
-        origin = headers.get("Origin", "")
-        try:
-            p, req = urllib.parse.urlsplit(origin), urllib.parse.urlsplit("//" + headers.get("Host", ""))
-            if p.scheme in {"http", "https"} and _clean_origin(p, req) and p.hostname == req.hostname:
-                return origin
-        except ValueError:
-            pass
-        return None
     return poster_origin_fn(music=path.startswith("/api/patch-custom/music-artist-enhancer/")) if is_cors_allowed_fn(path) else None
 
 

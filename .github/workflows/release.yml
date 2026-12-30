@@ -37,7 +37,6 @@ jobs:
           echo "TAG=v${VER}" >> "${GITHUB_ENV}"
           python3 tools/test_local.py
           bash tests/test_lifecycle.sh
-          node tests/docker_web_patch_check.cjs
 
       - name: Build and verify fntools.fpk and sha256
         run: |

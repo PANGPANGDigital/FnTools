@@ -1,4 +1,4 @@
-"""FnTools HTTP 服务：Web 面板 + REST API + Emby Webhook 接收端。"""
+"""FnTools HTTP 服务：Web 面板与 REST API。"""
 from __future__ import annotations
 
 import gzip
@@ -46,7 +46,6 @@ _session_value = _auth.session_value
 _session_key = _auth.session_key
 _trusted_host = _auth.trusted_host
 _is_private_base = _auth.is_private_base
-_film_browser_port = _auth.film_browser_port
 _mask = _store.mask_secret
 _MULTI_SLASH_RE = re.compile(r"/+")
 
@@ -58,7 +57,7 @@ def _revoke_session(value: str) -> None: _auth.revoke_session(value, SESSION_REV
 def _valid_session_signature(token: str, value: str) -> bool: return _auth.valid_session_signature(token, value, session_ttl=SESSION_TTL)
 def _valid_session(token: str, value: str) -> bool: return _auth.valid_session(token, value, SESSION_REVOKE_FILE, session_ttl=SESSION_TTL)
 def _is_secure_request(handler: Any) -> bool: return _auth.is_secure_request(handler)
-def _redact_path(text: str) -> str: return re.sub(r"(/hook/emby/)[^ ?\"/]+", r"\1<redacted>", str(text))
+def _redact_path(text: str) -> str: return str(text)
 def public_config() -> dict: return _store.public_config()
 
 
@@ -87,15 +86,6 @@ def patch_view(p: _patch.Patch) -> dict:
     try: st = _patch.status_of(p)
     except Exception as exc: st = _patch.PatchStatus(available=False, message=f"检测失败：{exc}")
     return {"meta": p.meta.to_dict(), "status": st.to_dict(), "state": _store.patch_state(p.meta.id)}
-
-
-def is_poster_search_enabled() -> bool:
-    if _store.patch_state("poster-search-all-langs").get("enabled"):
-        return True
-    if p := _patch.get("poster-search-all-langs"):
-        try: return bool(_patch.status_of(p).enabled)
-        except Exception: pass
-    return False
 
 
 _UI_VER_CACHE: dict[str, tuple[int, int, tuple[str, ...], tuple[tuple[int, int], ...], str]] = {}
@@ -184,7 +174,7 @@ _DEADLINES = _RequestDeadlines()
 PREVIEW_CONCURRENCY = 4
 _PREVIEW_SLOTS = threading.BoundedSemaphore(PREVIEW_CONCURRENCY)
 _LOCAL_PREVIEW_SLOTS = threading.BoundedSemaphore(16)
-_LOCAL_PREVIEW_PATHS = {"/api/docker-icon", "/api/music-cover"}
+_LOCAL_PREVIEW_PATHS = {"/api/music-cover"}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -193,20 +183,14 @@ class Handler(BaseHTTPRequestHandler):
     timeout = 30
     REQUEST_DEADLINE = 60
 
-    CORS_ALLOWED_PATHS = {
-        "/api/patch-custom/poster-search-all-langs/images", "/api/patch-custom/poster-search-all-langs/import",
-        "/api/tmdb-preview", "/api/fn-preview", "/api/fanart-preview",
-    }
-    POSTER_IMAGES_PATHS = CORS_ALLOWED_PATHS
-    COMPOSE_MAP_PATH = "/api/patch-custom/compose-icons/map"
+    CORS_ALLOWED_PATHS: set[str] = set()
     PUBLIC_GET_API_PATHS = {
-        "/api/health", "/api/auth/status", "/api/tmdb-preview", "/api/fn-preview", "/api/fanart-preview",
-        "/api/docker-icon", "/api/music-cover", "/api/patch-custom/music-year-review/report",
-        "/api/patch-custom/compose-icons/script.js",
+        "/api/health", "/api/auth/status",
+        "/api/music-cover", "/api/patch-custom/music-year-review/report",
         "/api/patch-custom/music-artist-enhancer/script.js", "/api/patch-custom/music-artist-enhancer/fnmusic_enhancer.js",
     }
     PUBLIC_API_PATHS = PUBLIC_GET_API_PATHS | {"/api/auth/session"}
-    PREVIEW_PATHS = {"/api/tmdb-preview", "/api/fn-preview", "/api/fanart-preview", "/api/docker-icon", "/api/music-cover"}
+    PREVIEW_PATHS = {"/api/music-cover"}
     MUSIC_PREFIX = "/api/patch-custom/music-artist-enhancer/"
     MUSIC_CORS_SUBPATHS = {
         "artists", "status", "search-online", "settings", "missing-years", "ingest-watermark",
@@ -214,22 +198,16 @@ class Handler(BaseHTTPRequestHandler):
         "refresh-missing-years", "script.js", "fnmusic_enhancer.js",
     }
     MAX_BODY_BYTES, UPLOAD_BODY_BYTES = 1024 * 1024, 8 * 1024 * 1024
-    UPLOAD_PATHS = {
-        "/api/patch-custom/docker-icon-manager/upload", "/api/patch-custom/docker-icon-manager/assign",
-        "/api/patch-custom/docker-icon-manager/container-upload", "/api/patch-custom/docker-icon-manager/container-assign",
-        "/api/patch-custom/docker-icon-manager/reapply", "/api/patch-custom/docker-icon-manager/forget",
-        "/api/patch-custom/fnos-app-icons/forget", "/api/patch-custom/fnos-app-icons/assign",
-        "/api/patch-custom/compose-icons/assign", "/api/patch-custom/music-artist-enhancer/save-cover",
-    }
+    UPLOAD_PATHS = {"/api/patch-custom/music-artist-enhancer/save-cover"}
     QUIET_PATHS = ("/api/health", "/api/logs", "/api/env", "/api/version", "/api/update/status")
 
     @classmethod
     def _is_cors_allowed(cls, path: str) -> bool:
-        return (path == cls.COMPOSE_MAP_PATH or path in cls.CORS_ALLOWED_PATHS
+        return (path in cls.CORS_ALLOWED_PATHS
                 or (path.startswith(cls.MUSIC_PREFIX) and path[len(cls.MUSIC_PREFIX):] in cls.MUSIC_CORS_SUBPATHS))
 
-    def _poster_origin(self, *, music: bool = False) -> str | None: return _auth.poster_origin(self.headers, music=music, film_port_fn=_film_browser_port)
-    def _cors_origin(self, path: str = "") -> str | None: return _auth.cors_origin(self.headers, path, compose_map_path=self.COMPOSE_MAP_PATH, is_cors_allowed_fn=self._is_cors_allowed, poster_origin_fn=self._poster_origin)
+    def _poster_origin(self, *, music: bool = True) -> str | None: return _auth.poster_origin(self.headers, music=music)
+    def _cors_origin(self, path: str = "") -> str | None: return _auth.cors_origin(self.headers, path, is_cors_allowed_fn=self._is_cors_allowed, poster_origin_fn=self._poster_origin)
     def _same_origin(self) -> bool: return _auth.same_origin(self.headers)
     def _auth_kind(self) -> str: return _auth.auth_kind(self.headers, admin_token_fn=_admin_token, valid_session_fn=_valid_session, session_cookie=SESSION_COOKIE)
     def _browser_context_allowed(self, path: str) -> bool: return _auth.browser_context_allowed(self.headers, path, same_origin_fn=self._same_origin, cors_origin_fn=self._cors_origin)
@@ -380,15 +358,11 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if method == "OPTIONS": return self._options(path)
             if os.environ.get("FNTOOLS_TEST_MODE") == "1" and (
-                (path.startswith("/api/") and path not in {"/api/health", "/api/patches", "/api/auth/status", "/api/auth/session"}) or path.startswith("/hook/")
+                path.startswith("/api/") and path not in {"/api/health", "/api/patches", "/api/auth/status", "/api/auth/session"}
             ):
                 return self.json(403, {"error": "生命周期测试模式不执行此操作"})
-            if path in self.POSTER_IMAGES_PATHS and self.headers.get("Origin") and not self._poster_origin():
-                return self.json(403, {"error": "不允许此来源"})
             if path.startswith("/api/"):
                 if self._authorize_api(method, path): self._api(method, path, query)
-            elif path.startswith("/hook/"):
-                self._hook(method, path)
             elif path in ("/", ""):
                 self._static("index.html")
             else:
@@ -412,7 +386,6 @@ class Handler(BaseHTTPRequestHandler):
         return self._api_inner(method, path, query)
 
     def _api_inner(self, method: str, path: str, query: dict) -> None: _routes.dispatch_api(self, method, path, query, sys.modules[__name__])
-    def _hook(self, method: str, path: str) -> None: _routes.handle_webhook(self, method, path, sys.modules[__name__])
 
     def _static(self, rel: str, query: dict | None = None) -> None:
         if ".." in rel or rel.strip("/") == "config":
@@ -513,15 +486,6 @@ def _initialize(test_mode: bool) -> None:
         try: _backup.reconcile_superseded()
         except Exception as exc: _log.error(f"补完恢复点交接失败：{exc}", tag="backup")
         report_interrupted_transactions()
-        try:
-            from clients.media import MediaClient, discover_local_token
-            cfg = _store.CONFIG.all()
-            m_base, cur_tok = cfg.get("media_base", "http://127.0.0.1:5666"), cfg.get("media_token") or ""
-            if not (cur_tok and MediaClient(m_base, cur_tok).check_token()[0]):
-                if (det := discover_local_token(m_base)) and _store.commit_discovered_media_token(m_base, det, expected_old_token=cur_tok):
-                    _log.info("已自动探测并载入本地飞牛影视凭据")
-        except Exception as exc:
-            _log.warn(f"自动探测飞牛影视凭据异常：{exc}")
 
     _log.info(f"已加载补丁：{', '.join(_patch.load_patches()) or '无'}")
     if test_mode:

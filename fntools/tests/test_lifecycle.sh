@@ -130,9 +130,9 @@ ck "健康检查返回 ok" bash -c "curl -s -m 5 http://127.0.0.1:${PORT}/api/he
 ck "默认模式拒绝匿名读取补丁清单(401)" bash -c "test \"$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:${PORT}/api/patches)\" = 401"
 ck "默认模式自动生成 0600 权限 admin_token" python3 -c "import os, stat; st = os.lstat('${WORK}/var/admin_token'); assert stat.S_ISREG(st.st_mode) and (st.st_mode & 0o777) == 0o600"
 TOKEN="$(cat "${WORK}/var/admin_token")"
-ck "持令牌可读取补丁清单" bash -c "curl -sf -m 10 -H 'Authorization: Bearer ${TOKEN}' http://127.0.0.1:${PORT}/api/patches | grep -q 'emby-poster-sync'"
+ck "持令牌可读取补丁清单" bash -c "curl -sf -m 10 -H 'Authorization: Bearer ${TOKEN}' http://127.0.0.1:${PORT}/api/patches | grep -q 'music-artist-cover'"
 set_auth_required false
-ck "显式关闭令牌后恢复直接访问" bash -c "curl -sf -m 10 http://127.0.0.1:${PORT}/api/patches | grep -q 'emby-poster-sync'"
+ck "显式关闭令牌后恢复直接访问" bash -c "curl -sf -m 10 http://127.0.0.1:${PORT}/api/patches | grep -q 'music-artist-cover'"
 ck "显式关闭令牌后移除 .auth_required" test ! -e "${WORK}/var/.auth_required"
 set_auth_required true
 ck "重新开启令牌后再次拒绝匿名请求(401)" bash -c "test \"$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:${PORT}/api/patches)\" = 401"

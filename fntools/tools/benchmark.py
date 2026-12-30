@@ -119,86 +119,26 @@ def run_benchmarks() -> dict[str, Any]:
         td_path = Path(td)
         os.environ["TRIM_PKGVAR"] = td
 
-        from clients import icon_codec, icon_library
-        from clients.emby import EmbyItem
         from core import backup, env, store
-        from patches._media_sync import matcher
         import server
 
-        # Prepare icon library
-        index_path = SERVER_DIR / "data" / "docker_icons.json"
-        lib = icon_library.IconLibrary(td_path / "icon-cache", index_path)
-        _ = lib.index()  # prime disk load once
-
-        containers_hints = [
-            ["emby", "emby/embyserver:latest"],
-            ["jellyfin", "lscr.io/linuxserver/jellyfin:latest"],
-            ["qbittorrent", "linuxserver/qbittorrent:latest"],
-            ["immich-server", "ghcr.io/immich-app/immich-server:release"],
-            ["homeassistant", "ghcr.io/home-assistant/home-assistant:stable"],
-            ["portainer-ce", "portainer/portainer-ce:latest"],
-            ["nginx-proxy-manager", "jc21/nginx-proxy-manager:latest"],
-            ["moviepilot-v2", "jxxghp/moviepilot-v2:latest"],
-            ["my-custom-app-xyz", "local/my-custom-app-xyz:dev"],
-            ["redis-cache", "redis:7-alpine"],
-            ["postgres-db", "postgres:16"],
-            ["grafana-mon", "grafana/grafana:latest"],
-            ["vaultwarden", "vaultwarden/server:latest"],
-            ["alist-web", "xhofe/alist:latest"],
-            ["adguardhome", "adguard/adguardhome:latest"],
-            ["syncthing", "linuxserver/syncthing:latest"],
-            ["aria2-pro", "p3terx/aria2-pro:latest"],
-            ["transmission", "linuxserver/transmission:latest"],
-            ["navidrome", "deluan/navidrome:latest"],
-            ["uptime-kuma", "louislam/uptime-kuma:1"],
-        ]
-
-        # Prepare media matching dataset (300 Emby items vs 1000 fnOS entries)
-        fn_entries = []
-        for i in range(1000):
-            fn_entries.append({
-                "guid": f"fn-{i:04d}",
-                "title": f"Movie Title {i} ({2000 + (i % 25)})",
-                "type": "Movie" if i % 3 else "TV",
-                "trim_id": f"tm{10000 + i}" if i % 4 else "",
-                "imdb_id": f"tt{7000000 + i}" if i % 5 == 0 else "",
-                "path": f"/vol1/media/Movies/Movie_Dir_{i}/movie.mkv",
-                "ancestor_name": "电影",
-            })
-        emby_items = []
-        for i in range(0, 900, 3):
-            pids = {}
-            if i % 4:
-                pids["Tmdb"] = str(10000 + i)
-            elif i % 5 == 0:
-                pids["Imdb"] = f"tt{7000000 + i}"
-            emby_items.append(EmbyItem(
-                id=f"emby-{i:04d}",
-                name=f"Movie Title {i}" if i % 2 else f"Movie Title {i} ({2000 + (i % 25)})",
-                item_type="Movie" if i % 3 else "Series",
-                path=f"/media/Movies/Movie_Dir_{i}/movie.mkv",
-                provider_ids=pids,
-                image_tags={"Primary": f"tag-{i}"},
-            ))
-
-        # Prepare 200 backup records on disk + 80 icon assignments
+        # Prepare 200 backup records on disk
         env.BACKUP_DIR = td_path / "backups"
         env.BACKUP_DIR.mkdir(parents=True, exist_ok=True)
         store.STATE.path = td_path / "state.json"
         store.CONFIG.path = td_path / "config.json"
-        store.CONFIG.update({"poll_interval": 60, "require_admin_token": True})
+        store.CONFIG.update({"music_auto_refresh_interval": 300, "require_admin_token": True})
 
         records_ids = []
-        assignments = {}
         for i in range(200):
-            bid = f"20261206-120000-docker-icon-manager-{i:06x}"
+            bid = f"20261206-120000-music-artist-cover-{i:06x}"
             rec = backup.BackupRecord(
                 backup_id=bid,
-                patch_id="docker-icon-manager",
+                patch_id="music-artist-cover",
                 created_at="2026-12-06 12:00:00",
-                reason="assign icon",
+                reason="apply patch",
                 items=[backup.BackupItem(
-                    path=f"/usr/trim/var/dockermgr/resources/images/app{i % 80}.png",
+                    path=f"/vol1/music/artist{i % 80}/artist.jpg",
                     kind="file",
                     existed=True,
                     sha256=f"{i:064x}",
@@ -210,45 +150,11 @@ def run_benchmarks() -> dict[str, Any]:
             )
             rec.save()
             records_ids.append(bid)
-            if i >= 120:
-                assignments[f"app{i % 80}"] = {"backup_id": bid}
-        store.set_patch_state("docker-icon-manager", enabled=True, assignments=assignments)
+        store.set_patch_state("music-artist-cover", enabled=True, backup_id=records_ids[150])
         target_bid = records_ids[150]
         cached_records = backup.list_records()
 
-        dib_256 = _make_32bit_dib(256, 256)
-        valid_pngs = [_make_valid_png(64, 64) for _ in range(10)]
-
         results: dict[str, Any] = {}
-        results["icon_search_all"] = _time_op(lambda: lib.search("emby", source="all"), warmup=1, repeats=5)
-        results["icon_search_cn"] = _time_op(lambda: lib.search("下载", source="all"), warmup=1, repeats=5)
-        results["icon_auto_match_exact"] = _time_op(
-            lambda: lib.auto_match(["jellyfin", "linuxserver/jellyfin:latest"], source="selfhst"),
-            warmup=1, repeats=5, inner=5,
-        )
-        results["icon_auto_match_prefix"] = _time_op(
-            lambda: lib.auto_match(["qbittorrent-nox", "linuxserver/qbittorrent-nox"], source="dash"),
-            warmup=1, repeats=5, inner=5,
-        )
-        results["icon_auto_match_batch20"] = _time_op(
-            lambda: [lib.auto_match(h, source="selfhst") for h in containers_hints],
-            warmup=1, repeats=3,
-        )
-        results["icon_recommend_hd"] = _time_op(
-            lambda: lib.recommend(["plex-media-server", "影音"], source="hd", limit=6),
-            warmup=1, repeats=5,
-        )
-        results["media_matcher_300x1000"] = _time_op(
-            lambda: matcher.item_target_conflicts(
-                emby_items, fn_entries,
-                lambda it, cands: matcher.match_media_item(it, None, cands, log_nonmatches=False),
-            ),
-            warmup=1, repeats=5,
-        )
-        results["media_match_direct_50x1000"] = _time_op(
-            lambda: [matcher.match_media_item(it, None, fn_entries, log_nonmatches=False) for it in emby_items[:50]],
-            warmup=1, repeats=3,
-        )
         results["backup_find_record_200"] = _time_op(
             lambda: backup.find_record(target_bid),
             warmup=1, repeats=5, inner=3,
@@ -262,23 +168,15 @@ def run_benchmarks() -> dict[str, Any]:
             warmup=1, repeats=5,
         )
         results["store_config_get_100"] = _time_op(
-            lambda: [store.CONFIG.get("poll_interval") for _ in range(100)],
+            lambda: [store.CONFIG.get("music_auto_refresh_interval") for _ in range(100)],
             warmup=1, repeats=5,
         )
         results["store_patch_state_100"] = _time_op(
-            lambda: [store.patch_state("docker-icon-manager") for _ in range(100)],
+            lambda: [store.patch_state("music-artist-cover") for _ in range(100)],
             warmup=1, repeats=5,
         )
         results["env_code_fingerprint"] = _time_op(
             lambda: env.code_fingerprint(),
-            warmup=1, repeats=5,
-        )
-        results["ico_bmp_to_png_256"] = _time_op(
-            lambda: icon_codec._bmp_dib_to_png(dib_256, 256, 256),
-            warmup=1, repeats=5,
-        )
-        results["png_validate_50"] = _time_op(
-            lambda: [icon_library.png_problem(valid_pngs[i % 10]) for i in range(50)],
             warmup=1, repeats=5,
         )
         results["server_ui_asset_version_100"] = _time_op(
@@ -286,7 +184,7 @@ def run_benchmarks() -> dict[str, Any]:
             warmup=1, repeats=5,
         )
         results["server_normalize_target_2000"] = _time_op(
-            lambda: [server._normalize_request_target("//api/patches/emby-poster-sync?dry_run=1") for _ in range(2000)],
+            lambda: [server._normalize_request_target("//api/patches/music-artist-cover?dry_run=1") for _ in range(2000)],
             warmup=1, repeats=5,
         )
         return results

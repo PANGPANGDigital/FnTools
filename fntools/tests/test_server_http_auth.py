@@ -140,9 +140,6 @@ class ServerHttpAuthTests(unittest.TestCase):
                     self.assertIn(b"401", raw_401)
                     self.assertIn(b"connection: close", raw_401.lower())
 
-                # M5: 异常路径脱敏 Webhook token
-                self.assertEqual(srv._redact_path("/hook/emby/SecretTok123"), "/hook/emby/<redacted>")
-
                 # H3 (反代 HTTPS): 本机反代透传 X-Forwarded-Proto: https 签发 Secure Cookie
                 tok = srv._admin_token()
                 c_login, h_login, _ = _req(
@@ -202,7 +199,7 @@ class ServerHttpAuthTests(unittest.TestCase):
             self.assertFalse(auth.is_private_base("http://8.8.8.8:5666"))
             self.assertFalse(auth.is_private_base("http://0.0.0.0:5666"))
 
-            # 音乐与影视 CORS 仅放行对应同主机网关端口
+            # 音乐 CORS 仅放行对应同主机网关端口
             self.assertEqual(
                 auth.poster_origin({"Origin": "http://192.168.1.5:5666", "Host": "192.168.1.5:18080"}, music=True),
                 "http://192.168.1.5:5666",
@@ -212,14 +209,13 @@ class ServerHttpAuthTests(unittest.TestCase):
             )
             self.assertEqual(
                 auth.cors_origin({"Origin": "http://192.168.1.5:5666", "Host": "192.168.1.5:18080"},
-                                 "/api/patch-custom/compose-icons/map", compose_map_path="/api/patch-custom/compose-icons/map",
-                                 is_cors_allowed_fn=lambda _: True, poster_origin_fn=lambda **_: None),
+                                 "/api/patch-custom/music-artist-enhancer/status",
+                                 is_cors_allowed_fn=lambda _: True, poster_origin_fn=lambda **_: "http://192.168.1.5:5666"),
                 "http://192.168.1.5:5666",
             )
 
     def test_ui_contracts_and_music_enhancer_gate(self):
         ui = load_ui_bundle()
-        self.assertIn("function renderIconsPage", ui)
         self.assertIn("boot(", ui)
         self.assertIn("esc(", ui)
         enhancer = (H.UI_DIR / "music_enhancer.js").read_text(encoding="utf-8")

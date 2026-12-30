@@ -1,12 +1,8 @@
 const NAV_GROUPS = [
-  { id: 'media', icon: 'film', label: '影视' },
   { id: 'music', icon: 'music', label: '音乐' },
-  { id: 'docker', icon: 'docker', label: '图标' },
 ];
 const KNOWN_GROUPS = {
-  'hide-no-avatar-actors': 'media', 'emby-poster-sync': 'media', 'library-cover-sync': 'media', 'poster-search-all-langs': 'media',
   'music-artist-cover': 'music', 'music-metadata-sync': 'music', 'music-artist-align': 'music', 'music-auto-refresh': 'music', 'music-year-review': 'music',
-  'docker-icon-manager': 'docker', 'fnos-app-icons': 'docker', 'compose-icons': 'docker',
 };
 const patchGroupOf = (p) => p.meta.group || KNOWN_GROUPS[p.meta.id] || 'other';
 const visiblePatches = () => PATCHES.filter(p => !p.meta.hidden);
@@ -17,32 +13,13 @@ const openRows = new Set();
 let pendingRowFocus = null;
 const groupItems = (id) => visiblePatches().filter(p => patchGroupOf(p) === id || (id === 'other' && !NAV_GROUPS.some(g => g.id === patchGroupOf(p))));
 
-const SECRET_FIELDS = new Set(['emby_token', 'media_token', 'tmdb_token', 'fanart_token', 'webhook_token']);
+const SECRET_FIELDS = new Set();
 const CONFIG_PATCH_DEPS = {
-  emby_url: ['emby-poster-sync', 'library-cover-sync'], emby_token: ['emby-poster-sync', 'library-cover-sync'],
-  media_base: ['emby-poster-sync', 'library-cover-sync'], media_token: ['emby-poster-sync', 'library-cover-sync'],
-  image_types: ['emby-poster-sync'], poll_interval: ['emby-poster-sync'], library_cover_interval: ['library-cover-sync'],
-  filter_crew: ['hide-no-avatar-actors'], tmdb_token: ['poster-search-all-langs'], tmdb_proxy_url: ['poster-search-all-langs'],
-  fanart_token: ['poster-search-all-langs'], fanart_proxy_url: ['poster-search-all-langs'], poster_proxy_url: ['poster-search-all-langs'],
   inject_web_button: ['music-artist-cover'], save_local_artist_jpg: ['music-artist-cover'],
-  music_auto_refresh_interval: ['music-auto-refresh'], icon_local_dir: ['docker-icon-manager'], icon_cache_dir: ['docker-icon-manager'],
+  music_auto_refresh_interval: ['music-auto-refresh'],
 };
 
 const FEATURE_UI = {
-  'hide-no-avatar-actors': { icon: 'userX', settings: [{ k: 'filter_crew', label: '无头像的幕后人员', type: 'bool', on: '同时隐藏', off: '保留（只隐藏演员）' }] },
-  'emby-poster-sync': {
-    icon: 'refresh', needsEnabled: true, primary: { act: 'poll', label: '扫描变更' },
-    ops: [{ act: 'poll', label: '扫描变更' }, { act: 'poll-force', label: '全量重新同步' }, { act: 'diagnose', label: '匹配诊断' }, { act: 'poster-exceptions', label: '同步异常清单', readOnly: true }, { act: 'poster-unlock', label: '解除海报锁定' }],
-    settings: [{ k: 'poll_interval', label: '轮询间隔（秒，0 为关闭）', type: 'number' }, { k: 'image_types', label: '同步的图片类型', type: 'array', placeholder: 'Primary,Backdrop,Logo' }],
-    note: 'Emby 连接在「设置」中配置。',
-  },
-  'library-cover-sync': {
-    icon: 'image', needsEnabled: true, primary: { act: 'libcover-sync', label: '立即同步' },
-    ops: [{ act: 'libcover-sync', label: '立即同步' }, { act: 'libcover-plan', label: '预览匹配' }, { act: 'libcover-restore', label: '还原默认封面' }],
-    settings: [{ k: 'library_cover_interval', label: '检查间隔（秒，0 为关闭）', type: 'number' }],
-    note: '按库名同步 Emby 封面，连接在「设置」中配置；停用保留已有封面。',
-  },
-  'poster-search-all-langs': { icon: 'image', note: 'TMDB / Fanart 密钥与代理在「设置」中配置。' },
   'music-artist-cover': {
     icon: 'portrait',
     primary: (p) => { const n = p.status?.details?.stats?.has_local || 0; return n ? { act: 'music-import-local', label: `导入 ${n} 位本地封面` } : null; },
@@ -76,25 +53,6 @@ const FEATURE_UI = {
     ops: [{ act: 'music-year-review-open', label: '打开年度总结', readOnly: true }, { act: 'music-year-review-collect', label: '立即采集播放' }, { act: 'music-year-review-reset', label: '清空统计记录' }],
     note: '开关控制后台只读增量采集（全端覆盖且不改音乐库）；打开报告免密直看，支持封面流光 / 液态玻璃 / 胶片四格 / 天青开片四套风格与自适应 iPhone 尺寸海报导出。',
   },
-  'docker-icon-manager': {
-    icon: 'docker', title: '镜像与容器图标', needsEnabled: true, primary: { act: 'docker-manage', label: '管理图标' },
-    ops: [{ act: 'docker-manage', label: '管理图标' }, { act: 'docker-auto', label: '自动匹配' }, { act: 'docker-cache-all', label: '下载图标库' }],
-    settings: [
-      { k: 'icon_local_dir', label: '自备图标目录', type: 'text', placeholder: '留空用数据目录 icons-local' },
-      { k: 'icon_cache_dir', label: '下载缓存目录', type: 'text', placeholder: '留空用数据目录 icon-cache' },
-    ],
-    note: '镜像换图后，容器与 Compose 自动复用；也可按容器单独覆盖。',
-  },
-  'fnos-app-icons': {
-    icon: 'image', needsEnabled: true, primary: { act: 'appicon-manage', label: '管理图标' },
-    ops: [{ act: 'appicon-manage', label: '管理图标' }],
-    note: '只读挂载生效，飞牛大版本升级前建议先关闭。',
-  },
-  'compose-icons': {
-    icon: 'box', needsEnabled: true, primary: { act: 'compose-manage', label: '管理图标' },
-    ops: [{ act: 'compose-manage', label: '管理图标' }],
-    note: '未单独设图时自动继承镜像图标；只读挂载生效，大版本升级前建议先关闭。',
-  },
 };
 
 const isExperimentalPatch = (p) => {
@@ -103,7 +61,7 @@ const isExperimentalPatch = (p) => {
 };
 const patchEnabled = (p) => Boolean(p.state?.enabled || p.status?.enabled);
 const patchInactive = (p) => Boolean(p.state?.enabled && !p.status?.enabled);
-const REAPPLY_PATCHES = new Set(['hide-no-avatar-actors', 'poster-search-all-langs', 'music-artist-cover', 'music-metadata-sync']);
+const REAPPLY_PATCHES = new Set(['music-artist-cover', 'music-metadata-sync']);
 const canReapply = (p) => REAPPLY_PATCHES.has(p.meta.id) && p.status?.available && (patchInactive(p) || (patchEnabled(p) && p.status?.healthy === false));
 
 function patchStatusText(p) {
@@ -113,10 +71,7 @@ function patchStatusText(p) {
     const assigned = st.details?.assigned || 0;
     return ui.experimentalSummary + (assigned ? ` · 已记录 ${assigned} 个` : '');
   }
-  let msg = st.message || (patchEnabled(p) ? '已开启' : '未开启');
-  const cCustom = st.details?.container_customized_count;
-  if (p.meta.id === 'docker-icon-manager' && cCustom > 0 && !msg.includes('容器独立')) msg += ` · 容器独立 ${cCustom} 个`;
-  return msg;
+  return st.message || (patchEnabled(p) ? '已开启' : '未开启');
 }
 
 function rowState(p) {
@@ -198,7 +153,6 @@ function preserveRowState(render) {
 
 function renderPatchGroup() {
   const id = currentView.startsWith('group:') ? currentView.slice(6) : '', g = NAV.find(x => x.id === id) || NAV[0];
-  $('#btn-video-nfo').classList.toggle('hidden', g?.id !== 'media');
   if (!g) {
     $('#page-title').textContent = '功能'; $('#page-sub').textContent = '';
     $('#patch-list').innerHTML = '<div class="card">暂无可用功能</div>'; return;

@@ -46,17 +46,12 @@ if str(SERVER_DIR) not in sys.path:
 # 单文件行数棘轮上限（新增或常规模块默认 <= 650 行；存量较大模块按精简后基线封顶，只许减不许增）
 DEFAULT_SERVER_PY_LIMIT = 650
 SERVER_PY_CEILINGS: dict[str, int] = {
-    "patches/docker_icon_manager.py": 1150,
-    "patches/emby_poster_sync.py": 1100,
     "patches/music_artist_enhancer.py": 920,
     "core/backup.py": 880,
-    "clients/icon_library.py": 750,
 }
 
 DEFAULT_UI_ASSET_LIMIT = 650
-UI_ASSET_CEILINGS: dict[str, int] = {
-    "assets/icon-workbench.js": 850,
-}
+UI_ASSET_CEILINGS: dict[str, int] = {}
 
 # 模块总行数棘轮上限（防止拆碎文件规避单文件限制、整体体积悄然回涨）
 MODULE_TOTAL_LINE_LIMITS: dict[str, int] = {
@@ -493,7 +488,7 @@ class ArchitectureGuardsTest(unittest.TestCase):
         self.assertGreater(first_link_idx, boot_idx, "#boot-mask 内联样式必须位于外部 CSS <link> 之前")
 
         refs = re.findall(r'(?:href|src)="(/assets/[^"]+)"', html)
-        self.assertGreaterEqual(len(refs), 10, "index.html 静态资产引用数量异常偏少")
+        self.assertGreaterEqual(len(refs), 9, "index.html 静态资产引用数量异常偏少")
 
         referenced_names: set[str] = set()
         for ref in refs:
@@ -521,9 +516,9 @@ class ArchitectureGuardsTest(unittest.TestCase):
                 self.assertEqual(proc.returncode, 0, f"node --check {js.relative_to(UI_DIR)} 失败:\n{proc.stderr}")
 
     def test_ui_inline_styles_only_shrink(self) -> None:
-        """静态样式一律写进 CSS 类；index.html 与各脚本禁止新增内联 style，图标工作台的存量棘轮只减不增。"""
+        """静态样式一律写进 CSS 类；index.html 与各脚本禁止新增内联 style。"""
         pattern = re.compile(r'style="|\.style\.|cssText')
-        ceilings = {"index.html": 0, "assets/icon-workbench.js": 0}
+        ceilings = {"index.html": 0}
         targets = [UI_DIR / "index.html", UI_DIR / "year-review" / "index.html", *sorted(ASSETS_DIR.glob("*.js")), *sorted((UI_DIR / "year-review").glob("*.js"))]
         violations = []
         for path in targets:
@@ -552,21 +547,17 @@ class ArchitectureGuardsTest(unittest.TestCase):
         self.assertEqual(missing, [], f"以下测试套件未以 run_test 登记在 tools/deploy.sh: {missing}")
 
     def test_sync_patches_use_instance_worker_state(self) -> None:
-        """EmbyPosterSync / LibraryCoverSync 后台线程与队列状态必须为实例级，禁止退回类级共享可变状态（PD-06）。"""
-        from patches.emby_poster_sync import EmbyPosterSync
-        from patches.library_cover_sync import LibraryCoverSync
+        """后台巡检（MusicFileWatcher / MusicYearReview）线程与锁状态必须为实例级。"""
+        from patches.music_auto_refresh import MusicFileWatcher
+        from patches.music_year_review import MusicYearReview
 
-        for attr in ("_thread", "_stop_flag", "_startup_timer", "_worker_lock",
-                     "_webhook_lock", "_webhook_queue", "_webhook_queue_lock",
-                     "_webhook_thread", "_retry_at", "_retry_count"):
-            self.assertFalse(hasattr(EmbyPosterSync, attr),
-                             f"EmbyPosterSync 不应再持有类级可变状态 {attr}，请放在 __init__ 实例中")
-        for attr in ("_thread", "_stop_flag", "_worker_lock", "_sync_lock"):
-            self.assertFalse(hasattr(LibraryCoverSync, attr),
-                             f"LibraryCoverSync 不应再持有类级可变状态 {attr}，请放在 __init__ 实例中")
-        a, b = EmbyPosterSync(), EmbyPosterSync()
-        self.assertIsNot(a._webhook_queue, b._webhook_queue)
-        self.assertIsNot(a._worker_lock, b._worker_lock)
+        for cls in (MusicFileWatcher, MusicYearReview):
+            for attr in ("_thread", "_stop_flag", "_worker_lock"):
+                self.assertFalse(hasattr(cls, attr), f"{cls.__name__} 不应持有类级可变状态 {attr}")
+        a, b = MusicYearReview(), MusicYearReview()
+        self.assertIsNot(a._lock, b._lock)
+        self.assertIsNot(a._store_lock, b._store_lock)
+        self.assertIsNot(a._lock, a._store_lock)
 
     def test_no_unauthorized_third_party_imports(self) -> None:
         """后端运行时仅允许 Python 标准库、requests 及本仓内部模块，禁止引入未授权第三方依赖。"""

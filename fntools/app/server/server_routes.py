@@ -51,48 +51,6 @@ def handle_auth_logout(h: Any, query: dict, srv: Any) -> None:
     h._send(200, b'{"ok":true}', extra={"Set-Cookie": clear})
 
 
-def handle_poster_preview(h: Any, provider: str, query: dict, srv: Any) -> None:
-    from clients import image_format
-    if not srv.is_poster_search_enabled():
-        return h.json(409, {"error": "海报搜索补丁未启用"})
-    path_arg = query.get("path", "")
-    try:
-        if provider == "tmdb":
-            from clients.tmdb import TmdbClient, TmdbError
-            try: content = TmdbClient("", proxy_url=_store.CONFIG.get("tmdb_proxy_url") or "").download(path_arg, size="w500")
-            except (TmdbError, ValueError): return h.json(502, {"error": "TMDB 预览下载失败"})
-        elif provider == "fn":
-            from clients.fn_cloud import FnCloudClient, FnCloudError
-            try: content = FnCloudClient().download(path_arg, **({"size": query["size"]} if query.get("size") else {}))
-            except (FnCloudError, ValueError): return h.json(502, {"error": "飞牛原生海报预览下载失败"})
-        else:
-            from clients.fanart import FanartClient, FanartError
-            try:
-                proxy = _store.CONFIG.get("fanart_proxy_url") or _store.CONFIG.get("tmdb_proxy_url") or ""
-                content = FanartClient("", proxy_url=proxy).download(path_arg, preview=True)
-            except (FanartError, ValueError): return h.json(502, {"error": "Fanart 预览下载失败"})
-    except ValueError:
-        return h.json(502, {"error": "海报预览下载失败"})
-    h._send(200, content, image_format.guess_preview_content_type(content), extra={"Cache-Control": "private, max-age=3600"})
-
-
-def handle_docker_icon(h: Any, query: dict, srv: Any) -> None:
-    source, name = str(query.get("source") or "hd"), str(query.get("name") or "")
-    p = _patch.get({"compose": "compose-icons", "app": "fnos-app-icons"}.get(source, "docker-icon-manager"))
-    content = None
-    if p is not None and hasattr(p, "icon_bytes"):
-        anon_cache_only = srv._admin_auth_required() and not h._auth_kind()
-        if anon_cache_only:
-            try: content = p.icon_bytes(source, name, cache_only=True)
-            except TypeError: content = p.icon_bytes(source, name)
-        else:
-            content = p.icon_bytes(source, name)
-    if not content:
-        return h.json(404, {"error": "图标不存在或下载失败"})
-    no_cache = source in {"app", "compose", "docker", "upload", "url", "reuse", "container", "image-fallback", "local"} or source.startswith("auto-")
-    h._send(200, content, "image/png", extra={"Cache-Control": "no-cache" if no_cache else "private, max-age=86400"})
-
-
 def handle_music_cover(h: Any, query: dict, srv: Any) -> None:
     kind, guid = str(query.get("kind") or "album").strip(), str(query.get("guid") or "").strip()
     p = _patch.get("music-year-review")
@@ -273,111 +231,19 @@ def handle_logs(h: Any, query: dict, srv: Any) -> None:
     h.json(200, {"type": which, "lines": _log.tail(env.AUDIT_LOG if which == "audit" else env.APP_LOG, srv._int_arg(query.get("lines"), 200, lo=0))})
 
 
-def handle_test_emby(h: Any, query: dict, srv: Any) -> None:
-    from clients.emby import EmbyClient
-    body, cfg = h.read_json(), _store.CONFIG.all()
-    base, cfg_base, supplied = str(body.get("emby_url") or cfg.get("emby_url", "")).rstrip("/"), str(cfg.get("emby_url") or "").rstrip("/"), str(body.get("emby_token") or "")
-    use_saved = not supplied or "*" in supplied
-    if use_saved and base != cfg_base:
-        return h.json(400, {"ok": False, "message": "测试其他 Emby 地址时必须提供新的 API Key"})
-    ok, msg = EmbyClient(base, str(cfg.get("emby_token") or "") if use_saved else supplied).test()
-    h.json(200, {"ok": ok, "message": msg})
-
-
-def handle_media_login(h: Any, query: dict, srv: Any) -> None:
-    from clients.media import MediaClient
-    body = h.read_json()
-    user, pwd = str(body.get("username") or "").strip(), str(body.get("password") or "")
-    if not user or not pwd:
-        return h.json(400, {"ok": False, "message": "请填写飞牛账号与密码"})
-    configured = str(_store.CONFIG.all().get("media_base") or "http://127.0.0.1:5666")
-    try: base = _store.coerce_config_value("media_base", str(body.get("media_base") or configured)) or configured
-    except _store.ConfigValueError: base = ""
-    if not base or not srv._is_private_base(base):
-        return h.json(400, {"ok": False, "message": "影视地址必须是本机或内网 IP，已拒绝发送账号密码"})
-    client = MediaClient(base, "")
-    resp = client.login(user, pwd)
-    if not resp.ok or not client.token:
-        msg = resp.error or "登录失败"
-        msg = "密码错误，请检查飞牛账号密码" if "Password Incorrect" in msg else ("账号不存在" if "not found" in msg.lower() else msg)
-        _log.audit("media.login", result="fail", detail=f"user={user} {msg}")
-        return h.json(200, {"ok": False, "message": msg})
-    tok_ok, tok_msg = MediaClient(base, client.token).check_token()
-    if not tok_ok:
-        _log.audit("media.login", result="fail", detail=f"user={user} token 校验失败：{tok_msg}")
-        return h.json(200, {"ok": False, "message": f"已获取凭据但校验失败：{tok_msg}"})
-    _store.CONFIG.update({"media_base": base, "media_token": client.token})
-    _log.audit("media.login", result="ok", detail=f"user={user} token 长度={len(client.token)}")
-    h.json(200, {"ok": True, "message": "已自动获取并保存影视凭据", "token_preview": srv._mask(client.token)})
-
-
-def handle_media_logout(h: Any, query: dict, srv: Any) -> None:
-    _store.CONFIG.set("media_token", "")
-    _log.audit("media.logout", detail="清除影视凭据")
-    h.json(200, {"ok": True, "message": "已清除影视凭据"})
-
-
-def handle_test_media(h: Any, query: dict, srv: Any) -> None:
-    from clients.fn_cloud import FnCloudClient
-    from clients.media import MediaClient, discover_local_token
-    body, cfg = h.read_json(), _store.CONFIG.all()
-    cfg_base = str(cfg.get("media_base") or "http://127.0.0.1:5666").rstrip("/")
-    base, supplied = str(body.get("media_base") or cfg_base).rstrip("/"), str(body.get("media_token") or "")
-    use_saved = not supplied or "*" in supplied
-    if use_saved and base != cfg_base:
-        return h.json(400, {"ok": False, "message": "测试其他影视地址时必须提供新的凭据"})
-    token = str(cfg.get("media_token") or "") if use_saved else supplied
-    if not token and (det := discover_local_token(base)):
-        token = det
-        if base.lower() == cfg_base.lower():
-            _store.commit_discovered_media_token(base, token, expected_old_token="")
-    client = MediaClient(base, token)
-    ver = client.version()
-    if not ver.ok:
-        return h.json(200, {"ok": False, "message": ver.error or "无法连接"})
-    v, compat_desc = (ver.data or {}).get("data", {}).get("version", ""), f"影视自检：{FnCloudClient().check_compatibility()['message']}"
-    if not token:
-        return h.json(200, {"ok": True, "message": f"服务可达（版本 {v}），但未自动读取到 Token；{compat_desc}"})
-    tok_ok, tok_msg = client.check_token()
-    h.json(200, {"ok": tok_ok, "message": f"版本 {v}；" + ("Token 有效（已自动获取）" if tok_ok else f"Token 无效：{tok_msg}") + f"；{compat_desc}"})
-
-
-def handle_webhook(h: Any, method: str, path: str, srv: Any) -> None:
-    if method != "POST":
-        return h.json(405, {"error": "只接受 POST"})
-    segs = path.split("/")
-    if len(segs) == 4 and segs[1] == "hook" and segs[2] == "emby":
-        expected = _store.CONFIG.get("webhook_token")
-        if not isinstance(expected, str) or not expected or not srv._safe_equal(segs[3], expected):
-            _log.warn("webhook token 不匹配，已拒绝", tag="hook")
-            return h.json(403, {"error": "token 无效"})
-        payload = h.read_json()
-        if (p := _patch.get("emby-poster-sync")) is None:
-            return h.json(404, {"error": "海报同步补丁未加载"})
-        if not _store.patch_state(p.meta.id).get("enabled") or _store.CONFIG.get("sync_enabled") is False:
-            return h.json(200, {"ok": False, "message": "海报同步补丁未启用，事件已忽略"})
-        return h.json(200, p.handle_webhook(payload))
-    h.json(404, {"error": "未知 webhook 路径"})
-
-
 _EXACT_ROUTES: dict[tuple[str, str], Any] = {
     ("GET", "/api/auth/status"): handle_auth_status, ("POST", "/api/auth/session"): handle_auth_session,
-    ("POST", "/api/auth/logout"): handle_auth_logout, ("GET", "/api/docker-icon"): handle_docker_icon,
-    ("GET", "/api/music-cover"): handle_music_cover,
+    ("POST", "/api/auth/logout"): handle_auth_logout, ("GET", "/api/music-cover"): handle_music_cover,
     ("GET", "/api/health"): handle_health, ("POST", "/api/restart"): handle_restart,
     ("GET", "/api/env"): handle_env, ("GET", "/api/version"): handle_version,
     ("GET", "/api/update/status"): handle_update_status, ("POST", "/api/update/check"): handle_update_check,
     ("POST", "/api/update/apply"): handle_update_apply,
     ("GET", "/api/patches"): handle_patches_list, ("POST", "/api/patches/enable-recommended"): handle_patches_enable_recommended,
-    ("POST", "/api/rollback-all"): handle_rollback_all, ("POST", "/api/test/emby"): handle_test_emby,
-    ("POST", "/api/media/login"): handle_media_login, ("POST", "/api/media/logout"): handle_media_logout,
-    ("POST", "/api/test/media"): handle_test_media,
+    ("POST", "/api/rollback-all"): handle_rollback_all,
 }
-_PREVIEW_PROVIDERS = {"/api/tmdb-preview": "tmdb", "/api/fn-preview": "fn", "/api/fanart-preview": "fanart"}
 
 
 def dispatch_api(h: Any, method: str, path: str, query: dict, srv: Any) -> None:
-    if method == "GET" and path in _PREVIEW_PROVIDERS: return handle_poster_preview(h, _PREVIEW_PROVIDERS[path], query, srv)
     if (fn := _EXACT_ROUTES.get((method, path))) is not None: return fn(h, query, srv)
     if path == "/api/config": return handle_config(h, method, query, srv)
     if path == "/api/logs": return handle_logs(h, query, srv)

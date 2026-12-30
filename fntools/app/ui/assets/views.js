@@ -4,9 +4,9 @@ function formatBackupDate(ts) {
   return m ? `${m[1]} ${m[2]}` : String(ts);
 }
 
-let overviewSeq = 0, navBooted = false, patchesReqSeq = 0, backupsReqSeq = 0, logsReqSeq = 0, lastLogLines = [], MUSIC_WEB = null, configDirty = false, embyStatusCache = null;
+let overviewSeq = 0, navBooted = false, patchesReqSeq = 0, backupsReqSeq = 0, logsReqSeq = 0, lastLogLines = [], MUSIC_WEB = null, configDirty = false;
 
-function renderOverview(opts = {}) {
+function renderOverview() {
   const seq = ++overviewSeq, vis = visiblePatches(), enabled = vis.filter(patchEnabled), broken = vis.filter(p => rowState(p) === 'error');
   $('#ov-sub').textContent = `${enabled.length} 项功能已开启` + (broken.length ? ` · ${broken.length} 项需处理` : '');
   const alerts = broken.map(p => `<div class="ov-alert">${icon('alert', 18)}<b>${esc(FEATURE_UI[p.meta.id]?.title || p.meta.name)} · 需处理</b><span>${esc(patchStatusText(p))}</span><button class="btn btn-sm" data-nav="logs">查看日志</button>${canReapply(p) ? `<button class="btn btn-sm primary" data-act="reapply" data-id="${esc(p.meta.id)}">预演并重新应用</button>` : `<button class="btn btn-sm primary" data-patch-open="${esc(p.meta.id)}" data-nav="group:${esc(patchGroupOf(p))}">去处理</button>`}</div>`).join('');
@@ -18,11 +18,8 @@ function renderOverview(opts = {}) {
     return pr && !pr.act.endsWith('manage') && !pr.act.endsWith('open-web')
       ? `<button class="btn btn-sm" data-act="${esc(pr.act)}" data-id="${esc(p.meta.id)}">${esc(ui.title || p.meta.name)}：${esc(pr.label)}</button>` : '';
   }).join('');
-  const embyOn = Boolean(CONFIG.emby_url && CONFIG.emby_token_set) || PATCHES.some(p => ['emby-poster-sync', 'library-cover-sync'].includes(p.meta.id) && patchEnabled(p));
-  const embyKey = `${CONFIG.emby_url || ''}|${Boolean(CONFIG.emby_token_set)}`;
-  const cachedEmby = embyOn && !opts.probeEmby && embyStatusCache && embyStatusCache.key === embyKey && (Date.now() - embyStatusCache.at) < 60000;
   const kpi = (label, id, value, ic) => `<div class="ov-kpi"><span class="ov-kpi__label">${icon(ic, 15)}${label}</span><span class="ov-kpi__value" id="${id}">${value}</span></div>`;
-  $('#ov-body').innerHTML = `${alerts ? `<div class="ov-alerts">${alerts}</div>` : ''}${banner}<div class="panel ov-kpis">${kpi('已开启功能', 'ov-enabled', `${enabled.length} / ${vis.length}`, 'check')}${kpi('Emby 连接', 'ov-emby', embyOn ? (cachedEmby ? (embyStatusCache.ok ? '在线' : '离线') : '检测中…') : '未配置', 'film')}${kpi('最近备份', 'ov-backup', '<span class="skeleton"></span>', 'shield')}</div><div class="ov-actions"><span class="ov-actions__label">常用操作</span>${quick}<button class="btn btn-sm" data-nav="backups">创建 / 回滚备份</button></div><section class="panel"><div class="ov-panel__head"><h3 class="ov-title">最近活动</h3></div><div id="ov-activity"><div class="ov-skeleton"><span class="skeleton"></span><span class="skeleton"></span><span class="skeleton"></span></div></div></section>`;
+  $('#ov-body').innerHTML = `${alerts ? `<div class="ov-alerts">${alerts}</div>` : ''}${banner}<div class="panel ov-kpis">${kpi('已开启功能', 'ov-enabled', `${enabled.length} / ${vis.length}`, 'check')}${kpi('最近备份', 'ov-backup', '<span class="skeleton"></span>', 'shield')}</div><div class="ov-actions"><span class="ov-actions__label">常用操作</span>${quick}<button class="btn btn-sm" data-nav="backups">创建 / 回滚备份</button></div><section class="panel"><div class="ov-panel__head"><h3 class="ov-title">最近活动</h3></div><div id="ov-activity"><div class="ov-skeleton"><span class="skeleton"></span><span class="skeleton"></span><span class="skeleton"></span></div></div></section>`;
   const live = () => seq === overviewSeq && currentView === 'home';
   const setKpi = (id, text, cls, title = '') => {
     const el = live() && $(id);
@@ -31,8 +28,6 @@ function renderOverview(opts = {}) {
     if (cls) el.dataset.tone = cls; else delete el.dataset.tone;
     if (title) el.title = title; else el.removeAttribute('title');
   };
-  if (cachedEmby) setKpi('#ov-emby', embyStatusCache.ok ? '在线' : '离线', embyStatusCache.ok ? 'ok' : 'err');
-  else if (embyOn) api('/api/test/emby', { method: 'POST', body: {} }).then(r => { embyStatusCache = { key: embyKey, ok: Boolean(r.ok), at: Date.now() }; setKpi('#ov-emby', r.ok ? '在线' : '离线', r.ok ? 'ok' : 'err'); }).catch(() => { embyStatusCache = { key: embyKey, ok: false, at: Date.now() }; setKpi('#ov-emby', '离线', 'err'); });
   api('/api/backups').then(r => {
     const latest = (r.backups || []).map(b => b.created_at).filter(Boolean).sort().pop();
     setKpi('#ov-backup', formatBackupDate(latest), '', latest || '');
@@ -58,11 +53,10 @@ function navigate(view) {
   if (view.startsWith('group:')) view = NAV.length ? (NAV.some(g => 'group:' + g.id === view) ? view : 'group:' + NAV[0].id) : 'home';
   currentView = view;
   try { localStorage.setItem(VIEW_KEY, view); } catch (_) {}
-  const tab = view === 'group:docker' ? 'icons' : (view.startsWith('group:') ? 'patches' : view);
-  ['home', 'icons', 'patches', 'config', 'backups', 'logs'].forEach(t => $('#tab-' + t).classList.toggle('hidden', t !== tab));
-  document.body.classList.toggle('view-icons', tab === 'icons');
+  const tab = view.startsWith('group:') ? 'patches' : view;
+  ['home', 'patches', 'config', 'backups', 'logs'].forEach(t => $('#tab-' + t).classList.toggle('hidden', t !== tab));
   document.querySelectorAll('.nav-item[data-nav]').forEach(b => b.dataset.nav === view ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
-  ({ home: () => renderOverview({ probeEmby: true }), icons: renderIconsPage, patches: renderPatchGroup, backups: loadBackups, logs: loadLogs })[tab]?.();
+  ({ home: renderOverview, patches: renderPatchGroup, backups: loadBackups, logs: loadLogs })[tab]?.();
 }
 
 async function loadPatches(prefetched = null) {
@@ -71,7 +65,6 @@ async function loadPatches(prefetched = null) {
   PATCHES = res.patches || [];
   renderNav();
   if (!navBooted) { navBooted = true; navigate(currentView); }
-  else if (currentView === 'group:docker') renderIconsPage({ refreshActiveTab: false });
   else if (currentView.startsWith('group:')) renderPatchGroup();
   else if (currentView === 'home') renderOverview();
 }
@@ -232,11 +225,7 @@ document.addEventListener('click', async (e) => {
       renderConfigForm();
     }
     const patchOpen = navBtn.dataset.patchOpen;
-    if (patchOpen) {
-      openRows.add(patchOpen);
-      const tab = ({ 'docker-icon-manager': 'images', 'compose-icons': 'compose', 'fnos-app-icons': 'apps' })[patchOpen];
-      if (tab) { openIconWorkbench(tab).catch(() => {}); return; }
-    }
+    if (patchOpen) openRows.add(patchOpen);
     navigate(targetView); return;
   }
   const head = e.target.closest('.feature-head');
@@ -314,60 +303,8 @@ document.addEventListener('click', async (e) => {
       toast(r.ok ? `重新应用成功：${r.message || ''}` : `重新应用失败：${r.message || ''}`, r.ok ? 'ok' : 'err');
       await loadPatches();
     } catch (err) { toast('重新应用失败：' + err.message, 'err'); } finally { actBtn.disabled = false; }
-  } else if (act === 'poster-exceptions') {
-    showPosterExceptions();
   } else if (act === 'lyrics-import-candidates') {
     showLyricsImportCandidates();
-  } else if (act === 'video-nfo') {
-    showVideoNfo();
-  } else if (act === 'diagnose') {
-    await runBtnAction(actBtn, async () => {
-      try {
-        const r = await api('/api/patch-custom/emby-poster-sync/diagnose', { method: 'POST', body: { limit: 30 } });
-        if (!r.ok) { toast('诊断失败：' + (r.error || '未知原因'), 'err'); return; }
-        showDiagnose(r);
-      } catch (err) { toast('诊断失败：' + (err.message || err), 'err'); }
-    });
-  } else if (act === 'poll' || act === 'poll-force') {
-    const force = act === 'poll-force';
-    if (force && !await askConfirm({ title: '全量重新同步 Emby 海报', desc: '将重新处理全部 Emby 条目，已匹配影片的海报、背景和 Logo 会被 Emby 当前图片覆盖，耗时较长。', confirmText: '开始重新同步' })) return;
-    await runBtnAction(actBtn, async () => {
-      try {
-        const r = await api('/api/patch-custom/emby-poster-sync/poll', { method: 'POST', body: { dry_run: false, force } });
-        toast(`扫描完成：检查 ${r.checked || 0}，变化 ${r.changed || 0}，同步 ${r.synced?.length || 0}，未匹配 ${r.unmatched?.length || 0}，失败 ${r.errors?.length || 0}${r.message ? '　' + r.message : ''}`, r.ok === false || r.errors?.length ? 'err' : 'ok');
-        await loadPatches();
-      } catch (err) { toast('扫描失败：' + (err.message || err), 'err'); }
-    });
-  } else if (act === 'poster-unlock') {
-    const base = '/api/patch-custom/emby-poster-sync/unlock-locked';
-    await runBtnAction(actBtn, async () => {
-      try {
-        const plan = await api(base, { method: 'POST', body: { dry_run: true } });
-        if (!plan.count) { toast('没有需要解除的锁定（只处理本版本起由工具箱同步过的条目）'); return; }
-        if (!await askConfirm({ title: '解除海报锁定', desc: `将解除 ${plan.count} 个条目由工具箱同步时加上的图片锁定，图片本身不变；之后飞牛影视「刷新元数据」可能用刮削图覆盖。`, confirmText: '解除锁定' })) return;
-        const r = await api(base, { method: 'POST', body: { dry_run: false } });
-        toast(`已解除 ${r.unlocked?.length || 0} 个，失败 ${r.errors?.length || 0}`, r.errors?.length ? 'err' : 'ok');
-        (r.errors || []).forEach(e => toast(`! ${e.name || e.guid}：${e.error}`, 'err'));
-      } catch (err) { toast('解除锁定失败：' + err.message, 'err'); }
-    });
-  } else if (act === 'libcover-plan' || act === 'libcover-sync' || act === 'libcover-restore') {
-    if (act === 'libcover-restore' && !await askConfirm({ title: '还原默认封面', desc: '已同步的媒体库将恢复为飞牛自动拼图封面；若保持启用，下次检查会再次同步。', confirmText: '还原' })) return;
-    await runBtnAction(actBtn, async () => {
-      try {
-        const ep = act === 'libcover-plan' ? 'plan' : act === 'libcover-sync' ? 'sync' : 'restore-default';
-        const r = await api(`/api/patch-custom/library-cover-sync/${ep}`, { method: 'POST', body: {} });
-        if (act === 'libcover-plan') {
-          if (r.ok === false) { toast('预览失败：' + (r.message || '未知原因'), 'err'); return; }
-          (r.items || []).forEach(i => toast(`${i.title} ← ${i.file ? i.file.split('/').pop() : '—'}：${i.reason || i.action}`));
-        } else if (act === 'libcover-sync') {
-          toast(`同步完成：已同步 ${r.synced?.length || 0} 个，失败 ${r.errors?.length || 0}`, r.errors?.length ? 'err' : 'ok');
-          (r.errors || []).forEach(e => toast(`! ${e.title}：${e.error}`, 'err'));
-        } else {
-          toast(`已还原 ${r.restored?.length || 0} 个，失败 ${r.errors?.length || 0}`, r.errors?.length ? 'err' : 'ok');
-        }
-        await loadPatches();
-      } catch (err) { toast('操作失败：' + (err.message || err), 'err'); }
-    });
   } else if (act === 'upgrade-patch') {
     await runBtnAction(actBtn, async () => {
       try {
@@ -466,16 +403,6 @@ document.addEventListener('click', async (e) => {
         await loadPatches();
       } catch (err) { toast('清空失败：' + err.message, 'err'); }
     });
-  } else if (act === 'docker-manage') {
-    openIconWorkbench('images').catch(err => toast('打开图标工作台失败：' + err.message, 'err'));
-  } else if (act === 'docker-auto') {
-    dockerAutoMatch().catch(err => toast('自动匹配失败：' + err.message, 'err'));
-  } else if (act === 'docker-cache-all') {
-    dockerCacheAll().catch(err => toast('图标库下载失败：' + err.message, 'err'));
-  } else if (act === 'appicon-manage') {
-    openIconWorkbench('apps').catch(err => toast('打开图标工作台失败：' + err.message, 'err'));
-  } else if (act === 'compose-manage') {
-    openIconWorkbench('compose').catch(err => toast('打开图标工作台失败：' + err.message, 'err'));
   }
 });
 
@@ -545,10 +472,7 @@ $('#refresh').onclick = async () => {
   if (btn.disabled) return;
   btn.disabled = true; btn.classList.add('is-spinning');
   try {
-    embyStatusCache = null;
-    const tasks = [loadPatches(), loadBackups(), loadEnv()];
-    if (currentView === 'group:docker') tasks.push(ensureIconWorkbench().activate({ refreshActiveTab: true, refreshUsed: true }));
-    await Promise.all(tasks); toast('已刷新最新状态', 'ok');
+    await Promise.all([loadPatches(), loadBackups(), loadEnv()]); toast('已刷新最新状态', 'ok');
   } catch (err) { toast('刷新失败：' + err.message, 'err'); } finally { btn.disabled = false; btn.classList.remove('is-spinning'); }
 };
 
@@ -562,7 +486,7 @@ $('#save-config').onclick = async () => {
     for (const k of changedKeys) (CONFIG_PATCH_DEPS[k] || []).forEach(id => affectedIds.add(id));
     const r = await api('/api/config', { method: 'POST', body: data });
     if (r.ok) {
-      CONFIG = r.config || CONFIG; embyStatusCache = null; toast('设置已保存', 'ok');
+      CONFIG = r.config || CONFIG; toast('设置已保存', 'ok');
       if (r.cleared?.length) toast(`地址已变更，已清空对应凭据（${r.cleared.join('、')}），请重新填写`, 'warn');
       renderConfigForm();
       const activeInjects = PATCHES.filter(p => p.status?.enabled && affectedIds.has(p.meta.id));
@@ -583,7 +507,7 @@ $('#save-config').onclick = async () => {
 };
 
 $('#rollback-all').onclick = async () => {
-  if (!await askConfirm({ title: '回滚全部补丁', desc: '所有被补丁修改过的文件都会精确还原到修改前的状态。', list: ['页面增强与系统文件改动 → 还原到修改前', '影视、音乐页面里新增的按钮会消失'], note: '已同步到影视或音乐里的图片不会因此恢复，需要在那里手动改回。', danger: true, confirmText: '全部还原' })) return;
+  if (!await askConfirm({ title: '回滚全部补丁', desc: '所有被补丁修改过的文件都会精确还原到修改前的状态。', list: ['页面增强与系统文件改动 → 还原到修改前', '飞牛音乐页面里新增的按钮会消失'], note: '已导入到飞牛音乐里的图片不会因此恢复，需要在那里手动改回。', danger: true, confirmText: '全部还原' })) return;
   await runBtnAction($('#rollback-all'), async () => {
     try {
       const r = await api('/api/rollback-all', { method: 'POST', body: {} }), results = r.results || [];
@@ -594,22 +518,6 @@ $('#rollback-all').onclick = async () => {
     } catch (err) { toast('全部回滚失败：' + err.message, 'err'); }
   });
 };
-
-function bindConnTest(btnSel, resultSel, url, name) {
-  const btn = $(btnSel), out = $(resultSel), label = btn.textContent;
-  btn.onclick = async () => {
-    btn.disabled = true; btn.textContent = '测试中…'; out.className = 'test-result'; out.textContent = '';
-    try {
-      const r = await api(url, { method: 'POST', body: collectConfigFromTabs() });
-      const msg = r.message || r.error || (r.ok ? '连接成功' : '连接失败');
-      out.className = 'test-result ' + (r.ok ? 'ok' : 'err'); out.textContent = (r.ok ? '✓ ' : '✕ ') + msg;
-      toast(`${name}：${msg}`, r.ok ? 'ok' : 'err');
-    } catch (err) { out.className = 'test-result err'; out.textContent = '✕ ' + err.message; toast(`${name} 测试失败：${err.message}`, 'err'); }
-    finally { btn.disabled = false; btn.textContent = label; }
-  };
-}
-bindConnTest('#test-emby', '#test-emby-result', '/api/test/emby', 'Emby');
-bindConnTest('#test-media', '#test-media-result', '/api/test/media', '飞牛影视');
 
 $('#load-logs').onclick = () => loadLogs().catch(err => toast('加载日志失败：' + err.message, 'err'));
 $('#log-type').onchange = () => loadLogs().catch(err => toast('加载日志失败：' + err.message, 'err'));

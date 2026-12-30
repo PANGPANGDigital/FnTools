@@ -64,8 +64,7 @@ def can_self_update() -> tuple[bool, str]:
 
 
 def _proxy_url() -> str:
-    cfg = _store.CONFIG.all()
-    return str(cfg.get("update_proxy_url") or cfg.get("tmdb_proxy_url") or "").strip()
+    return str(_store.CONFIG.get("update_proxy_url") or "").strip()
 
 
 def _load_state() -> dict[str, Any]:

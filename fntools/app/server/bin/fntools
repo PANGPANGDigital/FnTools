@@ -43,14 +43,6 @@ def cmd_status(args) -> int:
         health = _c(" [健康]", "g") if st.healthy is True else (_c(" [异常]", "r") if st.healthy is False else "")
         print(f"  {_c(mark, color):<16} {p.meta.id:<26} {p.meta.name}{health}")
         if st.message: print(f"      {_c(st.message, 'd')}")
-    print("\n" + _c("── 影视版本自检 ─────────────────────────", "b"))
-    try:
-        from clients.fn_cloud import FnCloudClient
-        compat = FnCloudClient().check_compatibility()
-        print(f"  影视版本  : {compat.get('installed_version') or compat.get('known_version') or '未知'}")
-        print(f"  自检状态  : {_c('兼容', 'g') if compat['compatible'] else _c('异常', 'r')} ({compat.get('message', '')})")
-    except Exception as exc:
-        print(f"  自检异常  : {_c(str(exc), 'r')}")
     return 0
 
 
@@ -199,46 +191,6 @@ def cmd_doctor(args) -> int:
     line(bool(info["is_root"]), f"运行身份 {info['run_user']}" + ("" if info["is_root"] else "（部分补丁需要 root）"))
     if not info["is_root"]: hints.append("非 root 运行时，注入型补丁可能无法写入系统文件")
     line(True, f"数据目录 {info['data_root']}"); line(True, f"备份目录 {info['backup_dir']}")
-
-    print("\n" + _c("── Python 依赖 ─────────────────────────", "b"))
-    try:
-        import requests
-        line(True, f"requests {getattr(requests, '__version__', '?')}")
-    except ImportError:
-        line(False, "requests 未安装", "海报同步补丁需要"); hints.append("安装 requests：python3 -m pip install requests")
-
-    print("\n" + _c("── 外部服务 ────────────────────────────", "b"))
-    cfg = _store.CONFIG.all()
-    from clients.emby import EmbyClient
-    eu, et = (cfg.get("emby_url") or "").strip(), (cfg.get("emby_token") or "").strip()
-    if not eu: line(None, "Emby 未配置地址"); hints.append("在面板「配置」页填写 Emby 地址与 API Key")
-    elif not et: line(None, f"Emby 地址 {eu}（未配置 API Key）"); hints.append("Emby 后台 → 高级 → API 密钥 → 新建，然后填入面板")
-    else:
-        ok, msg = EmbyClient(eu, et).test(); line(ok, f"Emby {eu}", msg)
-        if not ok: problems.append(f"Emby 连接失败：{msg}")
-
-    from clients.media import MediaClient
-    mb, mt = (cfg.get("media_base") or "").strip() or "http://127.0.0.1:5666", (cfg.get("media_token") or "").strip()
-    client = MediaClient(mb, mt); ver = client.version()
-    if not ver.ok:
-        line(False, f"飞牛影视 {mb}", ver.error or "无法连接"); problems.append(f"飞牛影视不可达：{ver.error}")
-        hints.append("确认飞牛影视已安装，且其服务可访问")
-    else:
-        line(True, f"飞牛影视 {mb}", f"版本 {(ver.data or {}).get('data', {}).get('version', '?')}")
-        if not mt:
-            line(None, "影视凭据未配置"); hints.append("登录飞牛影视后，在浏览器控制台取 localStorage 的 Trim-MC-token；或从 Network 里复制 Authorization / Cookie 头")
-        else:
-            kind = {"token": "Authorization token", "cookie": "Cookie"}.get(client.credential_kind(), client.credential_kind())
-            tok_ok, tok_msg = client.check_token()
-            line(tok_ok, f"影视凭据有效性（{kind}）", tok_msg)
-            if not tok_ok:
-                problems.append(f"影视凭据无效：{tok_msg}")
-                hints.append("凭据可能已过期。重新取：控制台运行 localStorage['Trim-MC-token']，或从 Network 复制 Authorization 头")
-
-    print("\n" + _c("── 影视前端（补丁 2 依赖）──────────────", "b"))
-    from patches.poster_search_all_langs import MEDIA_ASSETS_DEFAULT
-    d = Path(cfg.get("assets_dir") or MEDIA_ASSETS_DEFAULT)
-    line(d.is_dir(), f"前端资源目录 {d}", "" if d.is_dir() else "不存在（影视未安装或版本已变化）")
 
     print("\n" + _c("── 补丁状态 ────────────────────────────", "b"))
     for p in _patch.all_patches():

@@ -29,12 +29,9 @@ for p in (str(SERVER_DIR), str(TESTS_DIR)):
         sys.path.insert(0, p)
 
 from _pbt import forall, gen_ascii_slug, gen_bytes, gen_choice, gen_int, gen_text  # noqa: E402
-from clients import icon_codec, icon_library, image_format, secure_download  # noqa: E402
-from clients.emby import EmbyItem  # noqa: E402
+from clients import image_format, secure_download  # noqa: E402
 from core import backup, bind_mount, env, fs, locking, log, patch, store  # noqa: E402
 from patches import music_artist_enhancer as mae  # noqa: E402
-from patches._icons import web_map  # noqa: E402
-from patches._media_sync import matcher, scope  # noqa: E402
 import server  # noqa: E402
 import server_auth  # noqa: E402
 
@@ -172,56 +169,11 @@ class HistoricalBugPropertiesTest(unittest.TestCase):
             link.symlink_to(f)
             self.assertIsNone(fs.read_regular_nofollow(link))
 
-    # ---- B11 & B12: 影视匹配单射性、tm/tt 识别、.strm/BoxSet 过滤与位图嗅探 ---
-    @forall(gen_choice(("tm", "tt", "")), gen_int(1, 9_999_999), trials=80)
-    def test_b11_trim_tmdb_and_matcher_rejects_ambiguity(self, prefix: str, num: int) -> None:
-        self.assertEqual(matcher.trim_tmdb(f"{prefix}{num}"), str(num))
-        # 同 tmdb 命中两个飞牛条目时必须拒绝写入
-        item = EmbyItem(id="e1", name="Test", item_type="Movie", path="/m/Test/a.mkv",
-                        provider_ids={"Tmdb": str(num)}, image_tags={})
-        dup_entries = [
-            {"guid": "g1", "title": "Test", "type": "Movie", "trim_id": f"{prefix}{num}", "path": "/m/1"},
-            {"guid": "g2", "title": "Test", "type": "Movie", "trim_id": f"{prefix}{num}", "path": "/m/2"},
-        ]
-        found, reason = matcher.match_media_item(item, None, dup_entries, log_nonmatches=False)
-        self.assertIsNone(found)
-        self.assertTrue(reason)
-
-    @forall(gen_ascii_slug(1, 16), gen_choice((True, False, 1.8, -1, "1", None)), trials=40)
-    def test_b11_b12_strm_boxset_and_svg_raster_rejection(self, slug: str, bad_season) -> None:
-        strm_item = EmbyItem(id="1", name=slug, item_type="Movie", path=f"/media/{slug}.strm", provider_ids={}, image_tags={})
-        box_item = EmbyItem(id="2", name=slug, item_type="BoxSet", path=f"/media/{slug}.mkv", provider_ids={}, image_tags={})
-        self.assertTrue(scope.is_strm(strm_item))
-        self.assertFalse(scope.is_syncable(strm_item))
-        self.assertFalse(scope.is_syncable(box_item))
-        self.assertIsNone(scope.valid_season_number(bad_season))
+    # ---- B12: SVG 不得通过光栅位图嗅探 ----------------------------------------
+    @forall(gen_ascii_slug(1, 16), trials=40)
+    def test_b12_svg_raster_rejection(self, slug: str) -> None:
         svg = f'<svg xmlns="http://www.w3.org/2000/svg"><text>{slug}</text></svg>'.encode()
         self.assertEqual(image_format.detect_raster_mime(svg), "")
-
-    # ---- B13: 媒体地址归一化绝不产生 /v/v ------------------------------------
-    @forall(gen_choice(("", "/", "/v", "/v/", "///")), trials=30)
-    def test_b13_media_base_never_double_v(self, suffix: str) -> None:
-        from clients.media import MediaClient
-        c = MediaClient(f"http://127.0.0.1:5666{suffix}", "")
-        self.assertNotIn("/v/v", c.base)
-
-    # ---- B14: 非匹配 JS bundle 永不被破坏 ------------------------------------
-    @forall(gen_text(0, 80), gen_choice((False, True)), trials=40)
-    def test_b14_hide_actors_never_corrupts_unrelated_js(self, js_text: str, filter_crew: bool) -> None:
-        from patches import hide_no_avatar_actors as hna
-        # 不匹配锚点的任意 JS 必须抛 ValueError 拒写
-        if not any(a in js_text for a, _ in hna.ACTOR_ANCHORS):
-            with self.assertRaises(ValueError):
-                hna.prepare_hide_actors_transform(js_text, filter_crew=filter_crew)
-        # 合法锚点往返恒等：restore(apply(s)) == s
-        anchor, _ = hna.ACTOR_ANCHORS[0]
-        src = f"{js_text}{anchor}tail"
-        if src.count(anchor) == 1 and not hna.has_injection_residue(src):
-            patched, cnt = hna.prepare_hide_actors_transform(src, filter_crew=filter_crew)
-            self.assertEqual(cnt, 1)
-            restored, rcnt = hna.restore_hide_actors_injection(patched)
-            self.assertEqual(rcnt, 1)
-            self.assertEqual(restored, src)
 
     # ---- B15: 锁序违规必抛 LockOrderError & 非图随机字节拒绝 -----------------
     @forall(gen_bytes(0, 64), trials=40)
@@ -247,46 +199,13 @@ class HistoricalBugPropertiesTest(unittest.TestCase):
             deduped = online_search._dedup_results(raw)
             self.assertEqual(len(deduped), 1)
 
-    # ---- B18: PNG 结构校验与安全图标名 ---------------------------------------
-    @forall(gen_text(0, 40), trials=80)
-    def test_b18_safe_icon_name_blocks_traversal(self, raw: str) -> None:
-        res = icon_library.safe_icon_name(raw)
-        if res:
-            self.assertNotIn("/", res)
-            self.assertNotIn("\\", res)
-            self.assertNotIn("..", res)
-
-    @forall(gen_int(1, 3000), gen_int(1, 3000), gen_bytes(0, 8), trials=60)
-    def test_b18_png_problem_enforces_bounds_and_no_trailing(self, w: int, h: int, trail: bytes) -> None:
-        png = _make_png(w, h, include_idat=True, trailing=trail)
-        err = icon_library.png_problem(png)
-        valid = (w <= icon_library.MAX_ICON_DIMENSION
-                 and h <= icon_library.MAX_ICON_DIMENSION
-                 and len(trail) == 0)
-        self.assertEqual(err == "", valid, f"w={w} h={h} trail={len(trail)} err={err!r}")
-
-    # ---- B19: Compose YAML 忽略 x-* 扩展 & SVG 消毒完备 ----------------------
-    @forall(gen_ascii_slug(2, 10), gen_ascii_slug(2, 10), trials=30)
-    def test_b19_compose_yaml_ignores_x_extensions(self, ext_name: str, svc_name: str) -> None:
-        if svc_name.startswith("x-"):
-            svc_name = "s" + svc_name
-        yml = (
-            f"x-{ext_name}:\n  image: fake/ext:latest\n"
-            f"services:\n  {svc_name}:\n    image: real/{svc_name}:1\n"
-        )
-        with tempfile.TemporaryDirectory() as td:
-            (Path(td) / "docker-compose.yml").write_text(yml, encoding="utf-8")
-            imgs = web_map.compose_yaml_images(td)
-        self.assertIn(f"real/{svc_name}:1", imgs)
-        self.assertNotIn("fake/ext:latest", imgs)
-
     # ---- B20: 配置强校验、脱敏与改址清凭据 -----------------------------------
     @forall(gen_text(0, 32), trials=80)
     def test_b20_config_coercion_and_secret_masking(self, raw: str) -> None:
         try:
-            val = store.coerce_config_value("poll_interval", raw)
+            val = store.coerce_config_value("music_auto_refresh_interval", raw)
             self.assertIsInstance(val, int)
-            self.assertTrue(0 <= val <= 86400)
+            self.assertTrue(30 <= val <= 86400)
         except store.ConfigValueError:
             pass
         masked = store.mask_secret(raw)
@@ -297,12 +216,13 @@ class HistoricalBugPropertiesTest(unittest.TestCase):
 
     @forall(gen_int(1000, 9999), gen_int(1000, 9999), trials=40)
     def test_b20_address_change_always_clears_old_credential(self, p1: int, p2: int) -> None:
-        cur = {"emby_url": f"http://127.0.0.1:{p1}", "emby_token": "secret-tok"}
-        updates = {"emby_url": f"http://127.0.0.1:{p2}"}
-        cleared = store.clear_credentials_for_new_address(updates, current_cfg=cur)
+        with mock.patch.dict(store.ADDRESS_CREDENTIALS, {"svc_url": "svc_token"}, clear=True):
+            cur = {"svc_url": f"http://127.0.0.1:{p1}", "svc_token": "secret-tok"}
+            updates = {"svc_url": f"http://127.0.0.1:{p2}"}
+            cleared = store.clear_credentials_for_new_address(updates, current_cfg=cur)
         if p1 != p2:
-            self.assertEqual(cleared, ["emby_token"])
-            self.assertEqual(updates["emby_token"], "")
+            self.assertEqual(cleared, ["svc_token"])
+            self.assertEqual(updates["svc_token"], "")
         else:
             self.assertEqual(cleared, [])
 

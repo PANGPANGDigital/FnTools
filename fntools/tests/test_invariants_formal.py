@@ -25,10 +25,9 @@ SERVER_DIR = ROOT / "app" / "server"
 if str(SERVER_DIR) not in sys.path:
     sys.path.insert(0, str(SERVER_DIR))
 
-from clients import icon_codec, icon_library, secure_download  # noqa: E402
+from clients import secure_download  # noqa: E402
 from core import backup, bind_mount, env, locking, patch, store  # noqa: E402
 from patches import music_artist_enhancer as mae  # noqa: E402
-from patches._media_sync import matcher, scope  # noqa: E402
 import server  # noqa: E402
 import server_auth  # noqa: E402
 
@@ -307,7 +306,7 @@ class FormalInvariantsTest(_TmpEnvMixin, unittest.TestCase):
         """CE16: 畸形整数字符串（--1, ², 全角数字等）必抛 ConfigValueError 而非未捕获 ValueError。"""
         for bad in ("--1", "-+1", "²", "³", "１００", "1e2", True, False, None, []):
             with self.assertRaises(store.ConfigValueError, msg=f"bad={bad!r}"):
-                store.coerce_config_value("poll_interval", bad)
+                store.coerce_config_value("music_auto_refresh_interval", bad)
 
     # ---- I09: RFC 全段 SSRF IP 格判定 ----------------------------------------
     def test_i09_ssrf_rfc_ip_lattice_exhaustive(self) -> None:
@@ -329,22 +328,9 @@ class FormalInvariantsTest(_TmpEnvMixin, unittest.TestCase):
         for pub in ("1.1.1.1", "8.8.8.8", "93.184.216.34", "2606:4700:4700::1111"):
             secure_download._check_public_ip(ipaddress.ip_address(pub), "example.com", pub)
 
-    # ---- I10 / CE10 / CE11: SVG 消毒绕过闭合与 RIFF 位图魔数校验 --------------
+    # ---- I10 / CE10 / CE11: RIFF 位图魔数校验 --------------------------------
     def test_i10_svg_sanitization_and_riff_validation(self) -> None:
-        """I10/CE10/CE11: 拒绝前导空格 href、XML 实体编码外链、XInclude、@import 与非 WEBP RIFF。"""
-        # 前导空格 href 必须被清除
-        s1 = icon_codec._sanitize_svg(b'<svg><image href=" http://127.0.0.1/x"/></svg>')
-        self.assertIsNotNone(s1)
-        self.assertNotIn(b"127.0.0.1", s1)
-        # XML 实体编码绕过与 XInclude 必须直接拒绝（返回 None）
-        self.assertIsNone(icon_codec._sanitize_svg(b'<svg><image href="&#x66;ile:///etc/passwd"/></svg>'))
-        self.assertIsNone(icon_codec._sanitize_svg(b'<svg><image href="&#104;ttp://127.0.0.1/a"/></svg>'))
-        self.assertIsNone(icon_codec._sanitize_svg(b'<svg><xi:include href="file:///etc/passwd"/></svg>'))
-        # @import 必须清除
-        s2 = icon_codec._sanitize_svg(b'<svg><style>@import "http://127.0.0.1/a.css";</style></svg>')
-        self.assertIsNotNone(s2)
-        self.assertNotIn(b"@import", s2)
-        # 非 WEBP 的 RIFF 文件（如 WAV）不得被判为合法图片
+        """I10/CE11: 非 WEBP 的 RIFF 文件（如 WAV）不得被判为合法图片。"""
         wav = self.base / "fake.wav"
         wav.write_bytes(b"RIFF\x24\x00\x00\x00WAVEfmt " + b"\x00" * 32)
         self.assertFalse(mae.is_valid_image_file(wav))
